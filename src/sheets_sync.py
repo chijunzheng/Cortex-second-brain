@@ -8,6 +8,7 @@ For TDD testing, this module uses an in-memory store that can be
 swapped out for actual Google Sheets API when credentials are available.
 """
 
+import time
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -19,6 +20,35 @@ from .agent import Memory
 SHEET_PREVIEW_LENGTH = 50  # Max characters for sheet preview column
 LOG_INPUT_MAX_LENGTH = 100  # Max characters for log input column
 _sheets_store: list[dict] = []
+
+# Error simulation for testing (F038)
+_simulate_sheets_failure: bool = False
+
+# Retry queue for failed Sheets operations
+_sheets_retry_queue: list[dict] = []
+
+
+class SheetsError(Exception):
+    """Exception raised when Sheets operation fails."""
+
+    pass
+
+
+def simulate_sheets_failure(enabled: bool = True) -> None:
+    """Enable/disable simulated Sheets failures for testing."""
+    global _simulate_sheets_failure
+    _simulate_sheets_failure = enabled
+
+
+def clear_sheets_retry_queue() -> None:
+    """Clear the Sheets retry queue. Used for test isolation."""
+    global _sheets_retry_queue
+    _sheets_retry_queue = []
+
+
+def get_sheets_retry_queue() -> list[dict]:
+    """Get the current Sheets retry queue. Used for test verification."""
+    return _sheets_retry_queue
 
 # In-memory store for system logs (TDD testing only)
 # Structure: list of log entries with columns: Timestamp, Input, Action, Confidence, Latency
@@ -43,6 +73,36 @@ def get_sheets_store() -> list[dict]:
     return _sheets_store
 
 
+def count_sheets_rows(prefix: str | None = None) -> int:
+    """
+    Count rows in the sheets store, optionally filtered by ID prefix.
+
+    Args:
+        prefix: Optional prefix to filter memory IDs (e.g., "sync-test-")
+
+    Returns:
+        Number of rows matching the filter
+    """
+    if prefix is None:
+        return len(_sheets_store)
+    return sum(1 for row in _sheets_store if row.get("ID", "").startswith(prefix))
+
+
+def get_all_sheet_ids(prefix: str | None = None) -> list[str]:
+    """
+    Get all memory IDs from sheets, optionally filtered by prefix.
+
+    Args:
+        prefix: Optional prefix to filter memory IDs
+
+    Returns:
+        List of memory IDs matching the filter
+    """
+    if prefix is None:
+        return [row.get("ID", "") for row in _sheets_store]
+    return [row.get("ID", "") for row in _sheets_store if row.get("ID", "").startswith(prefix)]
+
+
 def clear_logs_store() -> None:
     """
     Clear the in-memory logs store. Used for test isolation.
@@ -61,7 +121,7 @@ def get_logs_store() -> list[dict]:
     return _logs_store
 
 
-def append_to_master_index(memory: Memory) -> bool:
+def append_to_master_index(memory: Memory, allow_retry: bool = True) -> bool:
     """
     Append a new row to the Master_Index sheet.
 
@@ -72,10 +132,25 @@ def append_to_master_index(memory: Memory) -> bool:
 
     Args:
         memory: The memory to add
+        allow_retry: If True and sync fails, queue for retry
 
     Returns:
         True if successful
+
+    Raises:
+        SheetsError: If sync fails and retry is not allowed
     """
+    global _simulate_sheets_failure, _sheets_retry_queue
+
+    # Check for simulated failure
+    if _simulate_sheets_failure:
+        # Queue for retry if enabled
+        if allow_retry:
+            _sheets_retry_queue.append(
+                {"operation": "append", "memory": memory, "timestamp": time.time()}
+            )
+        raise SheetsError("Simulated Sheets sync failure")
+
     # Create preview (first SHEET_PREVIEW_LENGTH chars of content)
     preview = (
         memory.text[:SHEET_PREVIEW_LENGTH]

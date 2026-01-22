@@ -2227,3 +2227,123 @@ def promote_to_task(memory_id: str) -> Optional[Memory]:
 
     # Return the updated memory
     return get_memory(memory_id)
+
+
+# =============================================================================
+# File Validation (F040)
+# =============================================================================
+# Validates uploaded files for type and size before processing.
+
+# Maximum file size in bytes (10MB)
+MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
+
+# Allowed file extensions for uploads
+ALLOWED_EXTENSIONS = {
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".gif",
+    ".webp",  # Images
+    ".pdf",  # Documents
+    ".mp3",
+    ".wav",
+    ".m4a",
+    ".ogg",  # Audio
+}
+
+# Blocked file extensions (dangerous)
+BLOCKED_EXTENSIONS = {
+    ".exe",
+    ".dll",
+    ".bat",
+    ".cmd",
+    ".sh",
+    ".ps1",
+    ".vbs",
+    ".js",
+    ".jar",
+    ".com",
+    ".scr",
+    ".pif",
+    ".msi",
+    ".app",
+}
+
+
+class FileValidationError(Exception):
+    """Exception raised when file validation fails."""
+
+    def __init__(self, message: str, error_type: str):
+        self.message = message
+        self.error_type = error_type
+        super().__init__(self.message)
+
+
+def validate_file(filename: str, file_size: int) -> bool:
+    """
+    Validate an uploaded file for type and size.
+
+    Args:
+        filename: The name of the uploaded file
+        file_size: The size of the file in bytes
+
+    Returns:
+        True if file is valid
+
+    Raises:
+        FileValidationError: If file type or size is invalid
+    """
+    # Get file extension
+    ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+
+    # Check blocked extensions
+    if ext in BLOCKED_EXTENSIONS:
+        raise FileValidationError(
+            f"File type '{ext}' is not allowed for security reasons.",
+            error_type="blocked_type",
+        )
+
+    # Check allowed extensions (only for non-empty extensions)
+    if ext and ext not in ALLOWED_EXTENSIONS:
+        raise FileValidationError(
+            f"File type '{ext}' is not supported. Allowed: images, PDFs, and audio files.",
+            error_type="unsupported_type",
+        )
+
+    # Check file size
+    if file_size > MAX_FILE_SIZE_BYTES:
+        max_mb = MAX_FILE_SIZE_BYTES / (1024 * 1024)
+        actual_mb = file_size / (1024 * 1024)
+        raise FileValidationError(
+            f"File size ({actual_mb:.1f}MB) exceeds limit ({max_mb:.0f}MB).",
+            error_type="size_exceeded",
+        )
+
+    return True
+
+
+def is_file_type_allowed(filename: str) -> bool:
+    """
+    Check if a file type is allowed for upload.
+
+    Args:
+        filename: The name of the file to check
+
+    Returns:
+        True if file type is allowed, False otherwise
+    """
+    ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    return ext in ALLOWED_EXTENSIONS and ext not in BLOCKED_EXTENSIONS
+
+
+def is_file_size_allowed(file_size: int) -> bool:
+    """
+    Check if a file size is within allowed limits.
+
+    Args:
+        file_size: The size of the file in bytes
+
+    Returns:
+        True if file size is allowed, False otherwise
+    """
+    return file_size <= MAX_FILE_SIZE_BYTES

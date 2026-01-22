@@ -20,6 +20,30 @@ from .agent import Memory, MemoryStatus, MemoryType
 # This allows tests to run without GCP credentials.
 _memory_store: dict[str, Memory] = {}
 
+# Error simulation for testing (F037)
+_simulate_failure: bool = False
+_failure_count: int = 0
+
+# Retry queue for failed operations (F037)
+_retry_queue: list[dict] = []
+
+
+def simulate_firestore_failure(enabled: bool = True) -> None:
+    """Enable/disable simulated Firestore failures for testing."""
+    global _simulate_failure
+    _simulate_failure = enabled
+
+
+def clear_retry_queue() -> None:
+    """Clear the retry queue. Used for test isolation."""
+    global _retry_queue
+    _retry_queue = []
+
+
+def get_retry_queue() -> list[dict]:
+    """Get the current retry queue. Used for test verification."""
+    return _retry_queue
+
 # Soft delete store for undo functionality (F024)
 # Stores deleted memories with deletion timestamp for 30-second recovery window
 _deleted_store: dict[str, dict] = {}
@@ -54,7 +78,43 @@ def get_memory_store() -> dict[str, Memory]:
     return _memory_store
 
 
-def save_memory(memory: Memory) -> str:
+def count_memories(prefix: Optional[str] = None) -> int:
+    """
+    Count memories in the store, optionally filtered by ID prefix.
+
+    Args:
+        prefix: Optional prefix to filter memory IDs (e.g., "sync-test-")
+
+    Returns:
+        Number of memories matching the filter
+    """
+    if prefix is None:
+        return len(_memory_store)
+    return sum(1 for mid in _memory_store.keys() if mid.startswith(prefix))
+
+
+def get_all_memory_ids(prefix: Optional[str] = None) -> list[str]:
+    """
+    Get all memory IDs, optionally filtered by prefix.
+
+    Args:
+        prefix: Optional prefix to filter memory IDs
+
+    Returns:
+        List of memory IDs matching the filter
+    """
+    if prefix is None:
+        return list(_memory_store.keys())
+    return [mid for mid in _memory_store.keys() if mid.startswith(prefix)]
+
+
+class FirestoreError(Exception):
+    """Exception raised when Firestore operation fails."""
+
+    pass
+
+
+def save_memory(memory: Memory, allow_retry: bool = True) -> str:
     """
     Save a memory to Firestore with vector embedding.
 
@@ -63,10 +123,25 @@ def save_memory(memory: Memory) -> str:
 
     Args:
         memory: The memory to save
+        allow_retry: If True and save fails, queue for retry
 
     Returns:
         The document ID
+
+    Raises:
+        FirestoreError: If save fails and retry is not allowed
     """
+    global _simulate_failure, _retry_queue
+
+    # Check for simulated failure
+    if _simulate_failure:
+        # Queue for retry if enabled
+        if allow_retry:
+            _retry_queue.append(
+                {"operation": "save", "memory": memory, "timestamp": time.time()}
+            )
+        raise FirestoreError("Simulated Firestore timeout")
+
     # Store the memory using its ID as the key
     _memory_store[memory.id] = memory
     return memory.id

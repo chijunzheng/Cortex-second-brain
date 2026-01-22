@@ -18,23 +18,41 @@ def cleanup_stores():
     This ensures test isolation - one test's data doesn't
     affect another test's results. (H003 fix)
     """
-    from src.firestore_client import clear_memory_store, clear_deleted_store
-    from src.sheets_sync import clear_logs_store, clear_sheets_store
+    from src.firestore_client import (
+        clear_memory_store,
+        clear_deleted_store,
+        clear_retry_queue,
+        simulate_firestore_failure,
+    )
+    from src.sheets_sync import (
+        clear_logs_store,
+        clear_sheets_store,
+        clear_sheets_retry_queue,
+        simulate_sheets_failure,
+    )
     from src.agent import clear_conversation_context, clear_rate_limiter
 
     clear_memory_store()
     clear_deleted_store()
+    clear_retry_queue()
     clear_sheets_store()
     clear_logs_store()
+    clear_sheets_retry_queue()
     clear_conversation_context()
     clear_rate_limiter()
+    simulate_firestore_failure(False)
+    simulate_sheets_failure(False)
     yield
     clear_memory_store()
     clear_deleted_store()
+    clear_retry_queue()
     clear_sheets_store()
     clear_logs_store()
+    clear_sheets_retry_queue()
     clear_conversation_context()
     clear_rate_limiter()
+    simulate_firestore_failure(False)
+    simulate_sheets_failure(False)
 
 
 @pytest.fixture
