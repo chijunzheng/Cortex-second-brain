@@ -1466,6 +1466,160 @@ def search(query: str, limit: int = 5) -> list[Memory]:
 
 
 # =============================================================================
+# Digest Features (F045-F047)
+# =============================================================================
+# These functions provide digest and summary features:
+# - Weekly digest (F045)
+# - Upcoming events (F046)
+# - Pending tasks (F047)
+
+
+def generate_weekly_digest() -> dict:
+    """
+    Generate a weekly digest summarizing all captures (F045).
+
+    Creates a Google Chat card showing:
+    - Count of memories by type
+    - Highlights of key items
+
+    Returns:
+        Google Chat card JSON with weekly summary
+    """
+    from .firestore_client import get_memory_store
+
+    memory_store = get_memory_store()
+
+    if not memory_store:
+        return {
+            "cards": [
+                {
+                    "header": {
+                        "title": "Weekly Digest",
+                        "subtitle": "Nothing captured this week",
+                    },
+                    "sections": [
+                        {
+                            "widgets": [
+                                {
+                                    "textParagraph": {
+                                        "text": "Start capturing memories, tasks, and ideas!"
+                                    }
+                                }
+                            ]
+                        }
+                    ],
+                }
+            ]
+        }
+
+    # Count by type
+    type_counts: dict[MemoryType, int] = {}
+    for memory in memory_store.values():
+        type_counts[memory.memory_type] = type_counts.get(memory.memory_type, 0) + 1
+
+    # Build summary text
+    summary_lines = []
+    for mem_type in MemoryType:
+        count = type_counts.get(mem_type, 0)
+        if count > 0:
+            plural = "s" if count != 1 else ""
+            summary_lines.append(f"• <b>{count}</b> {mem_type.value}{plural}")
+
+    total = sum(type_counts.values())
+    summary_text = "\n".join(summary_lines) if summary_lines else "No items captured"
+
+    # Get a few highlights (most recent items)
+    all_memories = sorted(
+        memory_store.values(), key=lambda m: m.created_at, reverse=True
+    )
+    highlights = all_memories[:3]
+
+    highlight_text = "<b>Recent Highlights:</b>\n"
+    for mem in highlights:
+        preview = mem.text[:50] + "..." if len(mem.text) > 50 else mem.text
+        highlight_text += f"• {mem.memory_type.value}: {html.escape(preview)}\n"
+
+    card = {
+        "cards": [
+            {
+                "header": {
+                    "title": "Weekly Digest",
+                    "subtitle": f"{total} items captured",
+                },
+                "sections": [
+                    {
+                        "widgets": [
+                            {"textParagraph": {"text": "<b>Summary by Type:</b>"}},
+                            {"textParagraph": {"text": summary_text}},
+                        ]
+                    },
+                    {"widgets": [{"textParagraph": {"text": highlight_text}}]},
+                ],
+            }
+        ]
+    }
+
+    return card
+
+
+def get_upcoming_events(limit: int = 10) -> list["Memory"]:
+    """
+    Get upcoming events sorted by date (F046).
+
+    Retrieves all Event-type memories and returns them sorted
+    by their due_date entity (if available) or created_at.
+
+    Args:
+        limit: Maximum number of events to return
+
+    Returns:
+        List of Event memories sorted by date
+    """
+    from .firestore_client import list_by_type
+
+    events = list_by_type(MemoryType.EVENT, limit=100)
+
+    # Sort by due_date if available, otherwise by created_at
+    def sort_key(event: "Memory") -> str:
+        due_date = event.entities.get("due_date", "")
+        if due_date:
+            # Simple sorting: today < tomorrow < next week
+            # This is a simplified approach for TDD
+            priority = {"today": "0", "tomorrow": "1", "next week": "2"}
+            return priority.get(due_date.lower(), due_date)
+        return event.created_at
+
+    events.sort(key=sort_key)
+    return events[:limit]
+
+
+def get_pending_tasks(limit: int = 20) -> list["Memory"]:
+    """
+    Get all pending tasks (F047).
+
+    Retrieves Task-type memories with PENDING status,
+    sorted by created_at (newest first).
+
+    Args:
+        limit: Maximum number of tasks to return
+
+    Returns:
+        List of pending Task memories
+    """
+    from .firestore_client import list_by_type
+
+    all_tasks = list_by_type(MemoryType.TASK, limit=100)
+
+    # Filter to only pending tasks
+    pending = [t for t in all_tasks if t.status == MemoryStatus.PENDING]
+
+    # Sort by created_at descending (newest first)
+    pending.sort(key=lambda t: t.created_at, reverse=True)
+
+    return pending[:limit]
+
+
+# =============================================================================
 # UX Features (F041-F044)
 # =============================================================================
 # These functions provide user experience enhancements:
