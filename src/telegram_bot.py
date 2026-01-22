@@ -13,16 +13,40 @@ TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_API_BASE = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}"
 
 
-def send_message(chat_id: int, text: str, parse_mode: str = "HTML") -> dict:
+def send_message(chat_id: int, text: str, parse_mode: str = None) -> dict:
     """Send a message to a Telegram chat."""
+    if not text:
+        print(f"[Telegram] Warning: Empty message text, skipping send")
+        return {"ok": False, "error": "Empty message"}
+
     url = f"{TELEGRAM_API_BASE}/sendMessage"
     payload = {
         "chat_id": chat_id,
         "text": text,
-        "parse_mode": parse_mode,
     }
-    response = requests.post(url, json=payload)
-    return response.json()
+    # Only add parse_mode if specified (avoid HTML parsing issues)
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+
+    print(f"[Telegram] Sending to {chat_id}: {text[:100]}...")
+
+    try:
+        response = requests.post(url, json=payload, timeout=10)
+        result = response.json()
+
+        if not result.get("ok"):
+            print(f"[Telegram] Send error: {result}")
+            # Retry without parse_mode if HTML parsing failed
+            if parse_mode and "can't parse" in str(result).lower():
+                print("[Telegram] Retrying without parse_mode...")
+                payload.pop("parse_mode", None)
+                response = requests.post(url, json=payload, timeout=10)
+                result = response.json()
+
+        return result
+    except Exception as e:
+        print(f"[Telegram] Request error: {e}")
+        return {"ok": False, "error": str(e)}
 
 
 def format_card_as_telegram(card_response: dict) -> str:

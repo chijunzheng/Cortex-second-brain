@@ -4,35 +4,169 @@ Google Sheets Sync
 Handles synchronization of memory metadata to Google Sheets
 for visual management and audit logging.
 
-For TDD testing, this module uses an in-memory store that can be
-swapped out for actual Google Sheets API when credentials are available.
+Architecture:
+- Google Sheets stores plain text (human-readable master index)
+- Firestore stores vector embeddings (for semantic search)
+- 1:1 mapping: every memory goes to both stores
 """
 
+import os
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 
-from .agent import Memory
+# Check environment
+_USE_REAL_SHEETS = os.environ.get("ENVIRONMENT", "development").lower() == "production"
+_SPREADSHEET_ID = os.environ.get("CORTEX_SPREADSHEET_ID", "")
 
-# WARNING: In-memory store for TDD testing only. NOT thread-safe.
-# Production must use actual Google Sheets API with proper error handling.
-# Structure: list of row dictionaries with columns: ID, Date, Type, Preview, Status, Link
-SHEET_PREVIEW_LENGTH = 50  # Max characters for sheet preview column
-LOG_INPUT_MAX_LENGTH = 100  # Max characters for log input column
+# Sheet configuration
+SHEET_TEXT_MAX_LENGTH = 5000  # Store full text up to 5000 chars
+LOG_INPUT_MAX_LENGTH = 100
+MASTER_INDEX_SHEET = "Master_Index"
+SYSTEM_LOGS_SHEET = "_System_Logs"
+
+# Lazy-loaded sheets service
+_sheets_service = None
+
+# In-memory stores for development/testing
 _sheets_store: list[dict] = []
+_logs_store: list[dict] = []
 
-# Error simulation for testing (F038)
+# Error simulation for testing
 _simulate_sheets_failure: bool = False
-
-# Retry queue for failed Sheets operations
 _sheets_retry_queue: list[dict] = []
 
 
 class SheetsError(Exception):
     """Exception raised when Sheets operation fails."""
-
     pass
 
+
+def _get_sheets_service():
+    """
+    Get or create the Google Sheets API service.
+
+    Uses Application Default Credentials (ADC) which work automatically
+    on Cloud Run with the compute service account.
+    """
+    global _sheets_service
+
+    if _sheets_service is None and _USE_REAL_SHEETS:
+        from google.oauth2 import service_account
+        from googleapiclient.discovery import build
+        import google.auth
+
+        # Use ADC (works on Cloud Run)
+        credentials, project = google.auth.default(
+            scopes=['https://www.googleapis.com/auth/spreadsheets']
+        )
+
+        _sheets_service = build('sheets', 'v4', credentials=credentials)
+
+    return _sheets_service
+
+
+def _ensure_spreadsheet_setup():
+    """
+    Ensure the spreadsheet has the required sheets (Master_Index, _System_Logs).
+    Creates them if they don't exist.
+    """
+    if not _USE_REAL_SHEETS or not _SPREADSHEET_ID:
+        return
+
+    service = _get_sheets_service()
+    if not service:
+        return
+
+    try:
+        # Get existing sheets
+        spreadsheet = service.spreadsheets().get(
+            spreadsheetId=_SPREADSHEET_ID
+        ).execute()
+
+        existing_sheets = {
+            sheet['properties']['title']
+            for sheet in spreadsheet.get('sheets', [])
+        }
+
+        requests = []
+
+        # Create Master_Index if missing
+        if MASTER_INDEX_SHEET not in existing_sheets:
+            requests.append({
+                'addSheet': {
+                    'properties': {'title': MASTER_INDEX_SHEET}
+                }
+            })
+
+        # Create _System_Logs if missing
+        if SYSTEM_LOGS_SHEET not in existing_sheets:
+            requests.append({
+                'addSheet': {
+                    'properties': {'title': SYSTEM_LOGS_SHEET}
+                }
+            })
+
+        if requests:
+            service.spreadsheets().batchUpdate(
+                spreadsheetId=_SPREADSHEET_ID,
+                body={'requests': requests}
+            ).execute()
+
+            # Add headers to new sheets
+            _add_headers_if_needed()
+
+    except Exception as e:
+        print(f"[Sheets] Setup error: {e}")
+
+
+def _add_headers_if_needed():
+    """Add header rows to sheets if they're empty."""
+    if not _USE_REAL_SHEETS or not _SPREADSHEET_ID:
+        return
+
+    service = _get_sheets_service()
+    if not service:
+        return
+
+    try:
+        # Check if Master_Index has headers
+        result = service.spreadsheets().values().get(
+            spreadsheetId=_SPREADSHEET_ID,
+            range=f"{MASTER_INDEX_SHEET}!A1:F1"
+        ).execute()
+
+        if not result.get('values'):
+            # Add Master_Index headers
+            service.spreadsheets().values().update(
+                spreadsheetId=_SPREADSHEET_ID,
+                range=f"{MASTER_INDEX_SHEET}!A1:F1",
+                valueInputOption='RAW',
+                body={'values': [['ID', 'Date', 'Type', 'Text', 'Status', 'Entities']]}
+            ).execute()
+
+        # Check if _System_Logs has headers
+        result = service.spreadsheets().values().get(
+            spreadsheetId=_SPREADSHEET_ID,
+            range=f"{SYSTEM_LOGS_SHEET}!A1:E1"
+        ).execute()
+
+        if not result.get('values'):
+            # Add _System_Logs headers
+            service.spreadsheets().values().update(
+                spreadsheetId=_SPREADSHEET_ID,
+                range=f"{SYSTEM_LOGS_SHEET}!A1:E1",
+                valueInputOption='RAW',
+                body={'values': [['Timestamp', 'Input', 'Action', 'Confidence', 'Latency']]}
+            ).execute()
+
+    except Exception as e:
+        print(f"[Sheets] Header setup error: {e}")
+
+
+# =============================================================================
+# Test Utilities
+# =============================================================================
 
 def simulate_sheets_failure(enabled: bool = True) -> None:
     """Enable/disable simulated Sheets failures for testing."""
@@ -41,97 +175,65 @@ def simulate_sheets_failure(enabled: bool = True) -> None:
 
 
 def clear_sheets_retry_queue() -> None:
-    """Clear the Sheets retry queue. Used for test isolation."""
+    """Clear the Sheets retry queue."""
     global _sheets_retry_queue
     _sheets_retry_queue = []
 
 
 def get_sheets_retry_queue() -> list[dict]:
-    """Get the current Sheets retry queue. Used for test verification."""
+    """Get the current Sheets retry queue."""
     return _sheets_retry_queue
-
-# In-memory store for system logs (TDD testing only)
-# Structure: list of log entries with columns: Timestamp, Input, Action, Confidence, Latency
-_logs_store: list[dict] = []
 
 
 def clear_sheets_store() -> None:
-    """
-    Clear the in-memory sheets store. Used for test isolation.
-    """
+    """Clear the in-memory sheets store (for testing)."""
     global _sheets_store
     _sheets_store = []
 
 
 def get_sheets_store() -> list[dict]:
-    """
-    Get the current sheets store. Used for test verification.
-
-    Returns:
-        The current sheets store as a list of row dictionaries
-    """
+    """Get the in-memory sheets store (for testing)."""
     return _sheets_store
 
 
 def count_sheets_rows(prefix: str | None = None) -> int:
-    """
-    Count rows in the sheets store, optionally filtered by ID prefix.
-
-    Args:
-        prefix: Optional prefix to filter memory IDs (e.g., "sync-test-")
-
-    Returns:
-        Number of rows matching the filter
-    """
+    """Count rows in sheets, optionally filtered by ID prefix."""
     if prefix is None:
         return len(_sheets_store)
     return sum(1 for row in _sheets_store if row.get("ID", "").startswith(prefix))
 
 
 def get_all_sheet_ids(prefix: str | None = None) -> list[str]:
-    """
-    Get all memory IDs from sheets, optionally filtered by prefix.
-
-    Args:
-        prefix: Optional prefix to filter memory IDs
-
-    Returns:
-        List of memory IDs matching the filter
-    """
+    """Get all memory IDs from sheets."""
     if prefix is None:
         return [row.get("ID", "") for row in _sheets_store]
     return [row.get("ID", "") for row in _sheets_store if row.get("ID", "").startswith(prefix)]
 
 
 def clear_logs_store() -> None:
-    """
-    Clear the in-memory logs store. Used for test isolation.
-    """
+    """Clear the in-memory logs store (for testing)."""
     global _logs_store
     _logs_store = []
 
 
 def get_logs_store() -> list[dict]:
-    """
-    Get the current logs store. Used for test verification.
-
-    Returns:
-        The current logs store as a list of log entry dictionaries
-    """
+    """Get the in-memory logs store (for testing)."""
     return _logs_store
 
 
-def append_to_master_index(memory: Memory, allow_retry: bool = True) -> bool:
+# =============================================================================
+# Main API Functions
+# =============================================================================
+
+def append_to_master_index(memory, allow_retry: bool = True) -> bool:
     """
     Append a new row to the Master_Index sheet.
 
-    Columns: ID, Date, Type, Preview, Status, Link
-
-    For TDD testing, this appends to an in-memory store.
-    In production, this will append to a Google Sheet.
+    In production: Appends to real Google Sheets
+    In development: Appends to in-memory store
 
     Args:
-        memory: The memory to add
+        memory: The Memory object to add
         allow_retry: If True and sync fails, queue for retry
 
     Returns:
@@ -142,37 +244,85 @@ def append_to_master_index(memory: Memory, allow_retry: bool = True) -> bool:
     """
     global _simulate_sheets_failure, _sheets_retry_queue
 
-    # Check for simulated failure
+    # Check for simulated failure (testing)
     if _simulate_sheets_failure:
-        # Queue for retry if enabled
         if allow_retry:
-            _sheets_retry_queue.append(
-                {"operation": "append", "memory": memory, "timestamp": time.time()}
-            )
+            _sheets_retry_queue.append({
+                "operation": "append",
+                "memory": memory,
+                "timestamp": time.time()
+            })
         raise SheetsError("Simulated Sheets sync failure")
 
-    # Create preview (first SHEET_PREVIEW_LENGTH chars of content)
-    preview = (
-        memory.text[:SHEET_PREVIEW_LENGTH]
-        if len(memory.text) > SHEET_PREVIEW_LENGTH
-        else memory.text
-    )
+    # Store full text (truncated only if very long)
+    full_text = memory.text[:SHEET_TEXT_MAX_LENGTH] if len(memory.text) > SHEET_TEXT_MAX_LENGTH else memory.text
 
-    # Get status value - handle both MemoryStatus enum and string
-    status_value = (
-        memory.status.value if hasattr(memory.status, "value") else memory.status
-    )
+    # Get status value
+    status_value = memory.status.value if hasattr(memory.status, "value") else memory.status
 
-    row = {
+    # Format entities as readable string
+    entities_str = ""
+    if memory.entities:
+        parts = []
+        for key, value in memory.entities.items():
+            if isinstance(value, list):
+                parts.append(f"{key}: {', '.join(str(v) for v in value)}")
+            else:
+                parts.append(f"{key}: {value}")
+        entities_str = "; ".join(parts)
+
+    row_data = {
         "ID": memory.id,
         "Date": memory.created_at,
         "Type": memory.memory_type.value,
-        "Preview": preview,
+        "Text": full_text,  # Full text, not preview
         "Status": status_value,
-        "Link": memory.gcs_uri or "",
+        "Entities": entities_str,  # Human-readable entities
     }
 
-    _sheets_store.append(row)
+    # Production: Use real Google Sheets API
+    if _USE_REAL_SHEETS and _SPREADSHEET_ID:
+        try:
+            _ensure_spreadsheet_setup()
+            service = _get_sheets_service()
+
+            if service:
+                # Append row to sheet with full data
+                values = [[
+                    row_data["ID"],
+                    row_data["Date"],
+                    row_data["Type"],
+                    row_data["Text"],  # Full text
+                    row_data["Status"],
+                    row_data["Entities"],  # Readable entities
+                ]]
+
+                print(f"[Sheets] Appending row for {row_data['ID']}: {row_data['Text'][:50]}...")
+
+                service.spreadsheets().values().append(
+                    spreadsheetId=_SPREADSHEET_ID,
+                    range=f"{MASTER_INDEX_SHEET}!A:F",
+                    valueInputOption='RAW',
+                    insertDataOption='INSERT_ROWS',
+                    body={'values': values}
+                ).execute()
+
+                print(f"[Sheets] Successfully appended {row_data['ID']}")
+                return True
+
+        except Exception as e:
+            print(f"[Sheets] Append error: {e}")
+            if allow_retry:
+                _sheets_retry_queue.append({
+                    "operation": "append",
+                    "memory": memory,
+                    "timestamp": time.time()
+                })
+            raise SheetsError(f"Failed to append to Sheets: {e}")
+
+    # Development: Use in-memory store
+    print(f"[Sheets-Dev] Storing {row_data['ID']}: {row_data['Text'][:50]}...")
+    _sheets_store.append(row_data)
     return True
 
 
@@ -180,25 +330,63 @@ def update_master_index(memory_id: str, updates: dict) -> bool:
     """
     Update an existing row in Master_Index.
 
-    For TDD testing, this updates the in-memory sheets store.
-    In production, this will update the Google Sheet row.
-
     Args:
         memory_id: The ID to find
-        updates: Dictionary of column updates (e.g., {"Preview": "new text...", "Type": "Task"})
+        updates: Dictionary of column updates
 
     Returns:
-        True if row was found and updated, False if not found
+        True if row was found and updated
     """
-    # Find the row with matching ID
+    if _USE_REAL_SHEETS and _SPREADSHEET_ID:
+        try:
+            service = _get_sheets_service()
+            if not service:
+                return False
+
+            # Get all rows to find the one to update
+            result = service.spreadsheets().values().get(
+                spreadsheetId=_SPREADSHEET_ID,
+                range=f"{MASTER_INDEX_SHEET}!A:F"
+            ).execute()
+
+            values = result.get('values', [])
+
+            # Find row with matching ID (column A)
+            for i, row in enumerate(values):
+                if row and row[0] == memory_id:
+                    # Update the row
+                    # Map column names to indices
+                    col_map = {'ID': 0, 'Date': 1, 'Type': 2, 'Preview': 3, 'Status': 4, 'Link': 5}
+
+                    for key, value in updates.items():
+                        if key in col_map:
+                            col_idx = col_map[key]
+                            while len(row) <= col_idx:
+                                row.append('')
+                            row[col_idx] = value
+
+                    # Write back
+                    service.spreadsheets().values().update(
+                        spreadsheetId=_SPREADSHEET_ID,
+                        range=f"{MASTER_INDEX_SHEET}!A{i+1}:F{i+1}",
+                        valueInputOption='RAW',
+                        body={'values': [row]}
+                    ).execute()
+
+                    return True
+
+            return False
+
+        except Exception as e:
+            print(f"[Sheets] Update error: {e}")
+            return False
+
+    # Development: Use in-memory store
     for row in _sheets_store:
         if row.get("ID") == memory_id:
-            # Apply all updates to the row
             for key, value in updates.items():
                 row[key] = value
             return True
-
-    # Row not found
     return False
 
 
@@ -206,64 +394,135 @@ def delete_from_master_index(memory_id: str) -> bool:
     """
     Remove a row from Master_Index.
 
-    For TDD testing, this removes from the in-memory sheets store.
-    In production, this will delete the Google Sheet row.
-
     Args:
         memory_id: The ID to remove
 
     Returns:
-        True if row was found and deleted, False if not found
+        True if row was found and deleted
     """
     global _sheets_store
 
-    # Find and remove the row with matching ID
+    if _USE_REAL_SHEETS and _SPREADSHEET_ID:
+        try:
+            service = _get_sheets_service()
+            if not service:
+                return False
+
+            # Get spreadsheet to find sheet ID
+            spreadsheet = service.spreadsheets().get(
+                spreadsheetId=_SPREADSHEET_ID
+            ).execute()
+
+            sheet_id = None
+            for sheet in spreadsheet.get('sheets', []):
+                if sheet['properties']['title'] == MASTER_INDEX_SHEET:
+                    sheet_id = sheet['properties']['sheetId']
+                    break
+
+            if sheet_id is None:
+                return False
+
+            # Get all rows to find the one to delete
+            result = service.spreadsheets().values().get(
+                spreadsheetId=_SPREADSHEET_ID,
+                range=f"{MASTER_INDEX_SHEET}!A:A"
+            ).execute()
+
+            values = result.get('values', [])
+
+            # Find row index with matching ID
+            for i, row in enumerate(values):
+                if row and row[0] == memory_id:
+                    # Delete the row
+                    service.spreadsheets().batchUpdate(
+                        spreadsheetId=_SPREADSHEET_ID,
+                        body={
+                            'requests': [{
+                                'deleteDimension': {
+                                    'range': {
+                                        'sheetId': sheet_id,
+                                        'dimension': 'ROWS',
+                                        'startIndex': i,
+                                        'endIndex': i + 1
+                                    }
+                                }
+                            }]
+                        }
+                    ).execute()
+                    return True
+
+            return False
+
+        except Exception as e:
+            print(f"[Sheets] Delete error: {e}")
+            return False
+
+    # Development: Use in-memory store
     for i, row in enumerate(_sheets_store):
         if row.get("ID") == memory_id:
             _sheets_store.pop(i)
             return True
-
-    # Row not found
     return False
 
 
-def log_action(
-    input_text: str, action: str, confidence: float, latency_ms: int
-) -> bool:
+def log_action(input_text: str, action: str, confidence: float, latency_ms: int) -> bool:
     """
     Log an action to the _System_Logs sheet.
 
-    For TDD testing, this appends to an in-memory log store.
-    In production, this will append to a Google Sheet tab.
-
     Args:
-        input_text: The user's raw input (truncated to LOG_INPUT_MAX_LENGTH chars)
+        input_text: The user's raw input (truncated)
         action: What happened (e.g., "Saved to Tasks")
-        confidence: The classification confidence (0.00 to 1.00)
+        confidence: The classification confidence
         latency_ms: Processing time in milliseconds
 
     Returns:
         True if successful
     """
-    # Create log entry with required columns
+    # Use EST timezone (UTC-5)
+    est = timezone(timedelta(hours=-5))
+    timestamp_est = datetime.now(est).strftime("%Y-%m-%d %H:%M:%S EST")
+
     log_entry = {
-        "Timestamp": datetime.now(timezone.utc).isoformat(),
-        "Input": input_text[:LOG_INPUT_MAX_LENGTH],  # Truncate long inputs
+        "Timestamp": timestamp_est,
+        "Input": input_text[:LOG_INPUT_MAX_LENGTH],
         "Action": action,
         "Confidence": f"{confidence:.2f}",
         "Latency": latency_ms,
     }
 
+    if _USE_REAL_SHEETS and _SPREADSHEET_ID:
+        try:
+            _ensure_spreadsheet_setup()
+            service = _get_sheets_service()
+
+            if service:
+                values = [[
+                    log_entry["Timestamp"],
+                    log_entry["Input"],
+                    log_entry["Action"],
+                    log_entry["Confidence"],
+                    log_entry["Latency"],
+                ]]
+
+                service.spreadsheets().values().append(
+                    spreadsheetId=_SPREADSHEET_ID,
+                    range=f"{SYSTEM_LOGS_SHEET}!A:E",
+                    valueInputOption='RAW',
+                    insertDataOption='INSERT_ROWS',
+                    body={'values': values}
+                ).execute()
+
+                return True
+
+        except Exception as e:
+            print(f"[Sheets] Log error: {e}")
+            # Don't fail on log errors, just continue
+
+    # Also store in memory (for development or as backup)
     _logs_store.append(log_entry)
     return True
 
 
 def get_sheet_client():
-    """
-    Get an authenticated Google Sheets API client.
-
-    Returns:
-        Google Sheets API service object
-    """
-    # TODO: Implement Sheets client initialization
-    raise NotImplementedError("Sheets client not yet implemented")
+    """Get the Google Sheets API service."""
+    return _get_sheets_service()

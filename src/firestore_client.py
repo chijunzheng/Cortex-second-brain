@@ -394,6 +394,42 @@ def generate_embedding(text: str) -> list[float]:
     raise NotImplementedError("Embedding generation not yet implemented")
 
 
+def get_all_memories(limit: int = 100) -> list[Memory]:
+    """
+    Retrieve all memories from the store.
+
+    In development mode, returns from in-memory store.
+    In production mode, queries Firestore for all documents.
+
+    This function is critical for search functionality in production,
+    where the in-memory store is always empty (stateless containers).
+
+    Args:
+        limit: Maximum number of memories to return
+
+    Returns:
+        List of Memory objects
+    """
+    # Production mode: query real Firestore
+    if _USE_REAL_FIRESTORE:
+        try:
+            client = _get_firestore_client()
+            docs = client.collection(_COLLECTION_NAME).limit(limit).stream()
+            memories = []
+            for doc in docs:
+                try:
+                    memories.append(_dict_to_memory(doc.to_dict()))
+                except Exception:
+                    # Skip malformed documents
+                    continue
+            return memories
+        except Exception:
+            return []
+
+    # Development mode: use in-memory store
+    return list(_memory_store.values())[:limit]
+
+
 # =============================================================================
 # Undo Functionality (F024)
 # =============================================================================

@@ -434,6 +434,8 @@ _NOTE_PATTERNS = [
 
 _MEMORY_KEYWORDS_STRONG = {
     "amazing",
+    "amazingly",
+    "amazed",
     "wonderful",
     "beautiful",
     "incredible",
@@ -443,12 +445,25 @@ _MEMORY_KEYWORDS_STRONG = {
     "memory",
     "precious",
     "milestone",
+    "grateful",
+    "thankful",
+    "blessed",
+    "proud",
+    "productive",
+    "reflecting",
+    "journaling",
+    "journal",
 }
 
 _MEMORY_PATTERNS = [
     r"\bfirst\s+(?:steps?|time|day|word|tooth)\b",
     r"\b(?:today|yesterday)\s*!",  # emotional punctuation with time
     r"!\s*$",  # ends with exclamation (emotional)
+    r"\btoday\s+was\b",  # "Today was..." reflections
+    r"\byesterday\s+was\b",  # "Yesterday was..." reflections
+    r"\bi(?:'m|'ve|am)\s+(?:so\s+)?(?:grateful|thankful|proud|blessed|amazed|happy)\b",  # "I'm grateful/proud/amazed"
+    r"\bfeeling\s+(?:grateful|thankful|blessed|proud|happy|amazed)\b",  # "feeling grateful"
+    r"\bwhat\s+a\s+(?:great|wonderful|amazing|beautiful|lovely)\b",  # "What a great day"
 ]
 
 _PROJECT_KEYWORDS_STRONG = {
@@ -1415,11 +1430,11 @@ def search(query: str, limit: int = 5) -> list[Memory]:
         List of matching memories sorted by relevance score
     """
     import re
-    from .firestore_client import get_memory_store
+    from .firestore_client import get_all_memories
 
-    # Get all memories from the store
-    memory_store = get_memory_store()
-    if not memory_store:
+    # Get all memories from the store (works in both dev and production)
+    all_memories = get_all_memories(limit=100)
+    if not all_memories:
         return []
 
     # Tokenize query: lowercase, remove punctuation, split into words
@@ -1433,7 +1448,7 @@ def search(query: str, limit: int = 5) -> list[Memory]:
     # Score each memory based on keyword overlap
     scored_memories: list[tuple[float, Memory]] = []
 
-    for memory in memory_store.values():
+    for memory in all_memories:
         score = 0.0
         text_lower = memory.text.lower()
 
