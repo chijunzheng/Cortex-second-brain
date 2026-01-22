@@ -34,6 +34,18 @@ class TestSemanticSearch:
 
     def test_find_by_keyword(self):
         """T003: Ask 'budget agreements' - verify memory found"""
+        # Create memory with budget-related content
+        memory = Memory(
+            id="budget-456",
+            text="John agreed to $5k budget",
+            memory_type=MemoryType.NOTE,
+            status="Pending",
+            confidence=0.95,
+            entities={"person": "John", "amount": "$5k"},
+            created_at="2026-01-21T00:00:00Z",
+        )
+        save_memory(memory)
+
         results = search("budget agreements")
         assert len(results) > 0
 

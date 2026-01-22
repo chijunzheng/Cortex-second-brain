@@ -645,15 +645,81 @@ def generate_response(memory: Memory, action: str) -> dict:
 
 def search(query: str, limit: int = 5) -> list[Memory]:
     """
-    Semantic search across memories.
+    Text-based semantic search across memories.
+
+    Uses keyword overlap scoring to find relevant memories. This is a TDD
+    implementation that can be replaced with vector-based semantic search
+    using Vertex AI embeddings in production.
+
+    Scoring approach:
+    - Tokenize query into words (lowercase, strip punctuation)
+    - For each memory, count how many query words appear in the text
+    - Bonus points for exact phrase matches
+    - Return memories with score > 0, sorted by score descending
 
     Args:
         query: The search query
         limit: Maximum number of results
 
     Returns:
-        List of matching memories
+        List of matching memories sorted by relevance score
     """
-    # TODO: Implement semantic search
-    # F016: Semantic search
-    raise NotImplementedError("Search not yet implemented")
+    import re
+    from .firestore_client import get_memory_store
+
+    # Get all memories from the store
+    memory_store = get_memory_store()
+    if not memory_store:
+        return []
+
+    # Tokenize query: lowercase, remove punctuation, split into words
+    query_lower = query.lower()
+    # Remove punctuation and split into words
+    query_words = set(re.findall(r"\b[a-z0-9]+\b", query_lower))
+
+    if not query_words:
+        return []
+
+    # Score each memory based on keyword overlap
+    scored_memories: list[tuple[float, Memory]] = []
+
+    for memory in memory_store.values():
+        score = 0.0
+        text_lower = memory.text.lower()
+
+        # Tokenize the memory text
+        text_words = set(re.findall(r"\b[a-z0-9]+\b", text_lower))
+
+        # Count matching words
+        matching_words = query_words.intersection(text_words)
+        word_match_score: float = len(matching_words)
+
+        # Bonus for exact phrase matches (query words appearing consecutively)
+        # Check if any sequence of 2+ query words appears in the text
+        query_word_list = re.findall(r"\b[a-z0-9]+\b", query_lower)
+        if len(query_word_list) >= 2:
+            for i in range(len(query_word_list) - 1):
+                phrase = f"{query_word_list[i]} {query_word_list[i+1]}"
+                if phrase in text_lower:
+                    word_match_score += 0.5  # Bonus for consecutive word match
+
+        # Additional scoring: check entities if they exist
+        if memory.entities:
+            for key, value in memory.entities.items():
+                if isinstance(value, str) and value.lower() in query_lower:
+                    word_match_score += 1.0  # Bonus for entity match
+                elif isinstance(value, list):
+                    for item in value:
+                        if isinstance(item, str) and item.lower() in query_lower:
+                            word_match_score += 0.5
+
+        score = word_match_score
+
+        # Only include memories with positive scores
+        if score > 0:
+            scored_memories.append((score, memory))
+
+    # Sort by score descending and return top results
+    scored_memories.sort(key=lambda x: x[0], reverse=True)
+
+    return [memory for _, memory in scored_memories[:limit]]

@@ -150,16 +150,31 @@ def list_by_type(memory_type: MemoryType, limit: int = 20) -> list[Memory]:
     """
     List memories of a specific type.
 
+    Filters the memory store by type and returns results sorted by
+    created_at descending (newest first).
+
     Args:
         memory_type: The type to filter by
         limit: Maximum results
 
     Returns:
-        List of memories of that type
+        List of memories of that type, sorted by created_at descending
     """
-    # TODO: Implement type filtering
-    # F017: Browse by type
-    raise NotImplementedError("List by type not yet implemented")
+    # Handle empty store gracefully
+    if not _memory_store:
+        return []
+
+    # Filter memories by type
+    filtered_memories = [
+        memory for memory in _memory_store.values() if memory.memory_type == memory_type
+    ]
+
+    # Sort by created_at descending (newest first)
+    # ISO format strings sort correctly lexicographically
+    filtered_memories.sort(key=lambda m: m.created_at, reverse=True)
+
+    # Return up to limit results
+    return filtered_memories[:limit]
 
 
 def generate_embedding(text: str) -> list[float]:
