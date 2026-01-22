@@ -4,20 +4,83 @@ Firestore Client
 Handles all interactions with Google Cloud Firestore for storing
 and retrieving memories with vector embeddings.
 
-For TDD testing, this module uses an in-memory store that can be
-swapped out for actual Firestore when GCP credentials are available.
+Supports two modes:
+- Development: In-memory store for TDD testing (no GCP credentials needed)
+- Production: Real Firestore database
+
+Set ENVIRONMENT=production to use real Firestore.
 """
 
+import os
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from typing import Optional
 
 from .agent import Memory, MemoryStatus, MemoryType
 
+# =============================================================================
+# Environment Detection
+# =============================================================================
+# Check if we're in production mode (real Firestore) or development (mock)
+
+_USE_REAL_FIRESTORE = os.environ.get("ENVIRONMENT", "development").lower() == "production"
+
+# Real Firestore client (lazy-loaded)
+_firestore_client = None
+_COLLECTION_NAME = "memories"
+
+
+def _get_firestore_client():
+    """Get or create the Firestore client (lazy initialization)."""
+    global _firestore_client
+    if _firestore_client is None and _USE_REAL_FIRESTORE:
+        from google.cloud import firestore
+
+        project_id = os.environ.get("PROJECT_ID")
+        database = os.environ.get("FIRESTORE_DATABASE", "(default)")
+        _firestore_client = firestore.Client(project=project_id, database=database)
+    return _firestore_client
+
+
+def _memory_to_dict(memory: Memory) -> dict:
+    """Convert a Memory object to a Firestore-compatible dictionary."""
+    data = {
+        "id": memory.id,
+        "text": memory.text,
+        "memory_type": memory.memory_type.value,
+        "status": memory.status.value,
+        "confidence": memory.confidence,
+        "entities": memory.entities,
+        "created_at": memory.created_at,
+        "updated_at": memory.updated_at,
+        "project_id": memory.project_id,
+        "gcs_uri": memory.gcs_uri,
+    }
+    return data
+
+
+def _dict_to_memory(data: dict) -> Memory:
+    """Convert a Firestore document to a Memory object."""
+    return Memory(
+        id=data["id"],
+        text=data["text"],
+        memory_type=MemoryType(data["memory_type"]),
+        status=MemoryStatus(data["status"]),
+        confidence=data["confidence"],
+        entities=data.get("entities", {}),
+        created_at=data["created_at"],
+        updated_at=data.get("updated_at"),
+        project_id=data.get("project_id"),
+        gcs_uri=data.get("gcs_uri"),
+    )
+
+
+# =============================================================================
+# In-Memory Store (Development/Testing)
+# =============================================================================
 # WARNING: In-memory store for TDD testing only. NOT thread-safe.
 # Production must use actual Firestore with proper concurrency handling.
-# This allows tests to run without GCP credentials.
 _memory_store: dict[str, Memory] = {}
 
 # Error simulation for testing (F037)
@@ -118,8 +181,8 @@ def save_memory(memory: Memory, allow_retry: bool = True) -> str:
     """
     Save a memory to Firestore with vector embedding.
 
-    For TDD testing, this saves to an in-memory store.
-    In production, this will save to Firestore with an embedding.
+    In development mode, saves to an in-memory store.
+    In production mode, saves to real Firestore.
 
     Args:
         memory: The memory to save
@@ -133,16 +196,29 @@ def save_memory(memory: Memory, allow_retry: bool = True) -> str:
     """
     global _simulate_failure, _retry_queue
 
-    # Check for simulated failure
+    # Check for simulated failure (testing only)
     if _simulate_failure:
-        # Queue for retry if enabled
         if allow_retry:
             _retry_queue.append(
                 {"operation": "save", "memory": memory, "timestamp": time.time()}
             )
         raise FirestoreError("Simulated Firestore timeout")
 
-    # Store the memory using its ID as the key
+    # Production mode: use real Firestore
+    if _USE_REAL_FIRESTORE:
+        try:
+            client = _get_firestore_client()
+            doc_ref = client.collection(_COLLECTION_NAME).document(memory.id)
+            doc_ref.set(_memory_to_dict(memory))
+            return memory.id
+        except Exception as e:
+            if allow_retry:
+                _retry_queue.append(
+                    {"operation": "save", "memory": memory, "timestamp": time.time()}
+                )
+            raise FirestoreError(f"Firestore save failed: {e}")
+
+    # Development mode: use in-memory store
     _memory_store[memory.id] = memory
     return memory.id
 
@@ -151,8 +227,8 @@ def get_memory(memory_id: str) -> Optional[Memory]:
     """
     Retrieve a memory by ID.
 
-    For TDD testing, this retrieves from an in-memory store.
-    In production, this will retrieve from Firestore.
+    In development mode, retrieves from an in-memory store.
+    In production mode, retrieves from real Firestore.
 
     Args:
         memory_id: The document ID
@@ -160,6 +236,18 @@ def get_memory(memory_id: str) -> Optional[Memory]:
     Returns:
         The memory if found, None otherwise
     """
+    # Production mode: use real Firestore
+    if _USE_REAL_FIRESTORE:
+        try:
+            client = _get_firestore_client()
+            doc = client.collection(_COLLECTION_NAME).document(memory_id).get()
+            if doc.exists:
+                return _dict_to_memory(doc.to_dict())
+            return None
+        except Exception:
+            return None
+
+    # Development mode: use in-memory store
     return _memory_store.get(memory_id)
 
 

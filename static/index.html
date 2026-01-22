@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cortex - Second Brain</title>
+    <style>
+        :root {
+            --primary: #4285f4;
+            --success: #34a853;
+            --warning: #fbbc04;
+            --error: #ea4335;
+            --bg: #f8f9fa;
+            --card-bg: #ffffff;
+            --text: #202124;
+            --text-secondary: #5f6368;
+            --border: #dadce0;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Google Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        header {
+            background: var(--card-bg);
+            border-bottom: 1px solid var(--border);
+            padding: 16px 24px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        header h1 {
+            font-size: 22px;
+            font-weight: 500;
+            color: var(--text);
+        }
+
+        header span {
+            font-size: 14px;
+            color: var(--text-secondary);
+        }
+
+        main {
+            flex: 1;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 24px;
+            width: 100%;
+        }
+
+        .input-section {
+            background: var(--card-bg);
+            border-radius: 8px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+            padding: 20px;
+            margin-bottom: 24px;
+        }
+
+        .input-section h2 {
+            font-size: 16px;
+            font-weight: 500;
+            margin-bottom: 12px;
+            color: var(--text);
+        }
+
+        .input-row {
+            display: flex;
+            gap: 12px;
+        }
+
+        input[type="text"] {
+            flex: 1;
+            padding: 12px 16px;
+            border: 1px solid var(--border);
+            border-radius: 24px;
+            font-size: 15px;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        input[type="text"]:focus {
+            border-color: var(--primary);
+        }
+
+        button {
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 24px;
+            font-size: 15px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        button:hover {
+            background: #1a73e8;
+        }
+
+        button:disabled {
+            background: var(--border);
+            cursor: not-allowed;
+        }
+
+        .shortcuts {
+            margin-top: 12px;
+            font-size: 13px;
+            color: var(--text-secondary);
+        }
+
+        .shortcuts code {
+            background: var(--bg);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: 'Roboto Mono', monospace;
+        }
+
+        .results {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .card {
+            background: var(--card-bg);
+            border-radius: 8px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+            overflow: hidden;
+        }
+
+        .card-header {
+            padding: 16px;
+            background: linear-gradient(135deg, var(--primary) 0%, #1a73e8 100%);
+            color: white;
+        }
+
+        .card-header h3 {
+            font-size: 16px;
+            font-weight: 500;
+            margin-bottom: 4px;
+        }
+
+        .card-header .id {
+            font-size: 12px;
+            opacity: 0.8;
+        }
+
+        .card-body {
+            padding: 16px;
+        }
+
+        .memory-text {
+            font-size: 15px;
+            margin-bottom: 12px;
+            line-height: 1.5;
+        }
+
+        .memory-meta {
+            display: flex;
+            gap: 16px;
+            font-size: 13px;
+            color: var(--text-secondary);
+        }
+
+        .confidence {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        .confidence-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+        }
+
+        .confidence-high { background: var(--success); }
+        .confidence-medium { background: var(--warning); }
+        .confidence-low { background: var(--error); }
+
+        .type-badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 500;
+            text-transform: uppercase;
+        }
+
+        .type-task { background: #e8f0fe; color: #1967d2; }
+        .type-event { background: #fce8e6; color: #c5221f; }
+        .type-note { background: #e6f4ea; color: #137333; }
+        .type-memory { background: #fef7e0; color: #b06000; }
+        .type-project { background: #f3e8fd; color: #7627bb; }
+        .type-idea { background: #e0f7fa; color: #00838f; }
+        .type-inventory { background: #fff3e0; color: #e65100; }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: var(--text-secondary);
+        }
+
+        .error {
+            background: #fce8e6;
+            color: #c5221f;
+            padding: 16px;
+            border-radius: 8px;
+            margin-bottom: 16px;
+        }
+
+        footer {
+            text-align: center;
+            padding: 16px;
+            font-size: 13px;
+            color: var(--text-secondary);
+            border-top: 1px solid var(--border);
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>🧠 Cortex</h1>
+        <span>Second Brain</span>
+    </header>
+
+    <main>
+        <div class="input-section">
+            <h2>Capture a thought</h2>
+            <div class="input-row">
+                <input type="text" id="input" placeholder="What's on your mind?" autofocus>
+                <button id="submit" onclick="capture()">Capture</button>
+            </div>
+            <div class="shortcuts">
+                <strong>Shortcuts:</strong>
+                <code>!task</code> <code>!event</code> <code>!note</code> <code>!find query</code> <code>#tags</code>
+            </div>
+        </div>
+
+        <div id="error" class="error" style="display: none;"></div>
+
+        <div id="results" class="results"></div>
+    </main>
+
+    <footer>
+        Running locally on port 8080 • Development Mode
+    </footer>
+
+    <script>
+        const input = document.getElementById('input');
+        const results = document.getElementById('results');
+        const errorDiv = document.getElementById('error');
+
+        input.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') capture();
+        });
+
+        async function capture() {
+            const text = input.value.trim();
+            if (!text) return;
+
+            const btn = document.getElementById('submit');
+            btn.disabled = true;
+            btn.textContent = 'Capturing...';
+            errorDiv.style.display = 'none';
+
+            try {
+                const response = await fetch('/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: { text } })
+                });
+
+                const data = await response.json();
+
+                if (data.cards && data.cards[0]) {
+                    const card = data.cards[0];
+                    const header = card.header;
+                    const widgets = card.sections[0].widgets;
+
+                    // Extract info from card
+                    const title = header.title;
+                    const id = header.subtitle.replace('ID: ', '');
+
+                    // Parse type and text from widget
+                    let memoryType = 'Note';
+                    let memoryText = text;
+                    let confidence = 0;
+
+                    widgets.forEach(w => {
+                        if (w.textParagraph) {
+                            const t = w.textParagraph.text;
+                            if (t.includes('<b>')) {
+                                const match = t.match(/<b>(\w+)<\/b>: (.+)/);
+                                if (match) {
+                                    memoryType = match[1];
+                                    memoryText = match[2];
+                                }
+                            }
+                            if (t.includes('Confidence:')) {
+                                const match = t.match(/Confidence: (\d+)%/);
+                                if (match) confidence = parseInt(match[1]);
+                            }
+                        }
+                    });
+
+                    // Create result card
+                    const cardHtml = createCardHtml(memoryType, memoryText, id, confidence);
+                    results.insertAdjacentHTML('afterbegin', cardHtml);
+
+                    input.value = '';
+                } else if (data.text) {
+                    // Simple text response
+                    const cardHtml = `
+                        <div class="card">
+                            <div class="card-body">
+                                <div class="memory-text">${data.text}</div>
+                            </div>
+                        </div>
+                    `;
+                    results.insertAdjacentHTML('afterbegin', cardHtml);
+                }
+            } catch (err) {
+                errorDiv.textContent = 'Error: ' + err.message;
+                errorDiv.style.display = 'block';
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Capture';
+            }
+        }
+
+        function createCardHtml(type, text, id, confidence) {
+            const typeClass = 'type-' + type.toLowerCase();
+            let confClass = 'confidence-high';
+            if (confidence < 70) confClass = 'confidence-low';
+            else if (confidence < 85) confClass = 'confidence-medium';
+
+            return `
+                <div class="card">
+                    <div class="card-header">
+                        <h3>Saved as ${type}</h3>
+                        <div class="id">${id}</div>
+                    </div>
+                    <div class="card-body">
+                        <div class="memory-text">${escapeHtml(text)}</div>
+                        <div class="memory-meta">
+                            <span class="type-badge ${typeClass}">${type}</span>
+                            <span class="confidence">
+                                <span class="confidence-dot ${confClass}"></span>
+                                ${confidence}% confidence
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+    </script>
+</body>
+</html>

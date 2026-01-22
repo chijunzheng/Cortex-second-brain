@@ -3,14 +3,17 @@ Cortex Main Entry Point
 
 This module provides the Flask application that serves as the
 Google Chat webhook endpoint for the Cortex Second Brain system.
+
+Also serves a simple web UI for local testing.
 """
 
 import os
 import time
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, send_from_directory
 
 from .agent import (
     Memory,
@@ -32,6 +35,9 @@ app = Flask(__name__)
 
 # Configuration constants
 MAX_TEXT_LENGTH = 10000  # Maximum characters for captured text
+
+# Static files directory (for local web UI)
+STATIC_DIR = Path(__file__).parent.parent / "static"
 
 
 def generate_memory_id() -> str:
