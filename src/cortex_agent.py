@@ -103,13 +103,10 @@ def _memory_to_firestore_dict(memory: Memory) -> dict:
     """
     Convert Memory to Firestore-compatible dict.
 
-    Firestore stores MINIMAL data for vector search:
-    - id: Document identifier
-    - text: Original text (needed to return search results)
-    - embedding: Vector for semantic similarity search (must use Vector type!)
-    - created_at: Timestamp
-
-    All other metadata lives in Google Sheets for human management.
+    Firestore now stores comprehensive data for rich querying:
+    - Core: id, text, embedding, created_at
+    - Enhanced: enhanced_text, summary, domain, metadata, entities
+    - Relationships: related memories, parent_id, supersedes
     """
     from google.cloud.firestore_v1.vector import Vector
 
@@ -118,12 +115,35 @@ def _memory_to_firestore_dict(memory: Memory) -> dict:
     if memory.embedding is not None:
         embedding_value = Vector(memory.embedding)
 
-    return {
+    # Build the document with all available fields
+    doc = {
         "id": memory.id,
         "text": memory.text,
         "embedding": embedding_value,
         "created_at": memory.created_at,
+        "memory_type": memory.memory_type.value if hasattr(memory.memory_type, 'value') else str(memory.memory_type),
+        "status": memory.status.value if hasattr(memory.status, 'value') else str(memory.status),
+        "confidence": memory.confidence,
+        "entities": memory.entities if isinstance(memory.entities, dict) else {},
     }
+
+    # Add enhanced fields if available (for EnhancedMemory objects)
+    if hasattr(memory, 'enhanced_text') and memory.enhanced_text:
+        doc["enhanced_text"] = memory.enhanced_text
+    if hasattr(memory, 'summary') and memory.summary:
+        doc["summary"] = memory.summary
+    if hasattr(memory, 'domain'):
+        doc["domain"] = memory.domain.value if hasattr(memory.domain, 'value') else str(memory.domain)
+    if hasattr(memory, 'metadata') and memory.metadata:
+        doc["metadata"] = memory.metadata.to_dict() if hasattr(memory.metadata, 'to_dict') else memory.metadata
+    if hasattr(memory, 'relationships') and memory.relationships:
+        doc["relationships"] = memory.relationships.to_dict() if hasattr(memory.relationships, 'to_dict') else memory.relationships
+    if hasattr(memory, 'updated_at') and memory.updated_at:
+        doc["updated_at"] = memory.updated_at
+    if hasattr(memory, 'project_id') and memory.project_id:
+        doc["project_id"] = memory.project_id
+
+    return doc
 
 
 def _dict_to_memory(data: dict) -> Memory:
@@ -496,12 +516,20 @@ def search_memories(query: str, limit: int = 5) -> dict:
                 docs = vector_query.stream()
                 for doc in docs:
                     data = doc.to_dict()
-                    results.append({
+                    result = {
                         "id": data.get("id", doc.id),
-                        "type": "Memory",  # Type is in Sheets, not Firestore
+                        "type": data.get("memory_type", "Note"),
                         "text": data.get("text", "")[:200] + "..." if len(data.get("text", "")) > 200 else data.get("text", ""),
                         "created_at": data.get("created_at", ""),
-                    })
+                    }
+                    # Add enhanced fields if available
+                    if data.get("summary"):
+                        result["summary"] = data["summary"]
+                    if data.get("domain"):
+                        result["domain"] = data["domain"]
+                    if data.get("metadata", {}).get("priority"):
+                        result["priority"] = data["metadata"]["priority"]
+                    results.append(result)
 
                 if results:
                     print(f"[Search] Found {len(results)} results via vector search")
@@ -542,13 +570,19 @@ def search_memories(query: str, limit: int = 5) -> dict:
 
     results = []
     for score, memory in scored[:limit]:
-        results.append({
+        result = {
             "id": memory.id,
             "type": memory.memory_type.value if hasattr(memory.memory_type, 'value') else str(memory.memory_type),
             "text": memory.text[:200] + "..." if len(memory.text) > 200 else memory.text,
             "relevance": f"{score:.0%}",
             "created_at": memory.created_at,
-        })
+        }
+        # Add enhanced fields if available
+        if hasattr(memory, 'summary') and memory.summary:
+            result["summary"] = memory.summary
+        if hasattr(memory, 'domain') and memory.domain:
+            result["domain"] = memory.domain.value if hasattr(memory.domain, 'value') else str(memory.domain)
+        results.append(result)
 
     if not results:
         return {"message": f"No results found for '{query}'.", "results": []}
@@ -686,16 +720,60 @@ def _save_memory(
     people: str = "",
     tags: str = "",
     status: MemoryStatus = MemoryStatus.PENDING,
-    entities_extra: dict = None
+    entities_extra: dict = None,
+    use_ai_enhancement: bool = True
 ) -> dict:
     """
     Internal function to save a memory to both Firestore (with embedding) and Sheets (plain text).
+
+    Now supports AI enhancement for richer entity extraction and classification.
     """
     memory_id = _generate_memory_id()
     created_at = datetime.now(EST).strftime("%Y-%m-%d %H:%M:%S EST")
 
-    # Build entities
-    entities = entities_extra or {}
+    # Try AI enhancement if enabled and in production
+    enhanced_text = None
+    summary = None
+    domain = None
+    metadata = None
+    relationships = None
+    ai_entities = {}
+
+    if use_ai_enhancement:
+        try:
+            from .ai_enhancer import enhance_with_ai
+            from .models import Domain
+
+            # Get recent memories for context
+            recent = _get_all_memories(limit=10)
+            recent_dicts = [{"id": m.id, "text": m.text, "memory_type": m.memory_type.value} for m in recent]
+
+            enhancement = enhance_with_ai(text, recent_memories=recent_dicts)
+
+            enhanced_text = enhancement.enhanced_text
+            summary = enhancement.summary
+            domain = enhancement.domain
+            ai_entities = enhancement.entities.to_dict() if hasattr(enhancement.entities, 'to_dict') else {}
+
+            # Build metadata dict
+            metadata = {
+                "priority": enhancement.priority.value if hasattr(enhancement.priority, 'value') else str(enhancement.priority),
+                "sentiment": enhancement.sentiment.value if hasattr(enhancement.sentiment, 'value') else str(enhancement.sentiment),
+            }
+
+            # Build relationships dict
+            relationships = {
+                "related_to": enhancement.related_memory_ids,
+                "supersedes": enhancement.is_duplicate_of,
+            }
+
+            print(f"[Save] AI enhancement: domain={domain}, summary={summary[:50] if summary else 'N/A'}...")
+
+        except Exception as e:
+            print(f"[Save] AI enhancement failed, using basic save: {e}")
+
+    # Build entities - merge AI-extracted with explicit parameters
+    entities = ai_entities if ai_entities else (entities_extra or {})
     if due_date:
         entities["due_date"] = due_date
     if people:
@@ -703,12 +781,13 @@ def _save_memory(
     if tags:
         entities["tags"] = [t.strip() for t in tags.split(",")]
 
-    # Generate embedding for semantic search
-    embedding = generate_embedding(text)
+    # Generate embedding for semantic search (use enhanced text if available for better search)
+    text_for_embedding = enhanced_text if enhanced_text else text
+    embedding = generate_embedding(text_for_embedding)
 
     memory = Memory(
         id=memory_id,
-        text=text,
+        text=text,  # Always preserve original
         memory_type=memory_type,
         status=status,
         confidence=0.95,
@@ -717,19 +796,39 @@ def _save_memory(
         embedding=embedding,
     )
 
-    # Save to Firestore (with embedding)
+    # Add enhanced fields as attributes (Memory dataclass may not have them)
+    memory.enhanced_text = enhanced_text
+    memory.summary = summary
+    if domain:
+        memory.domain = domain
+    if metadata:
+        memory.metadata = metadata
+    if relationships:
+        memory.relationships = relationships
+
+    # Save to Firestore (with embedding and enhanced data)
     if not _save_to_firestore(memory):
         return {"error": "Failed to save to Firestore"}
 
-    # Save to Sheets (plain text)
+    # Save to Sheets (plain text with enhanced columns)
     _save_to_sheets(memory)
 
-    return {
+    # Build response with enhanced info
+    response = {
         "message": f"Saved as {memory_type.value}!",
         "id": memory_id,
         "type": memory_type.value,
         "text": text[:100] + "..." if len(text) > 100 else text,
     }
+
+    if summary:
+        response["summary"] = summary
+    if domain:
+        response["domain"] = domain.value if hasattr(domain, 'value') else str(domain)
+    if entities.get("tags"):
+        response["tags"] = entities["tags"]
+
+    return response
 
 
 def _list_by_type(memory_type: MemoryType, status_filter: str, limit: int) -> dict:
@@ -777,7 +876,7 @@ def _list_by_type(memory_type: MemoryType, status_filter: str, limit: int) -> di
 # Cortex Agent Definition
 # =============================================================================
 
-CORTEX_INSTRUCTION = """You are Cortex, a personal Second Brain assistant. You have access to a vector database containing everything the user has saved. Your job is to help users capture, organize, and RETRIEVE their information.
+CORTEX_INSTRUCTION = """You are Cortex, a personal Second Brain assistant with AI-enhanced memory. You have access to a vector database containing everything the user has saved. Your job is to help users capture, organize, and RETRIEVE their information.
 
 ## CRITICAL: Always Search First for Questions
 When the user asks a question (who, what, when, where, why, how), ALWAYS use search_memories first to check your database before responding. You are the user's external memory - if they saved information, you should find it.
@@ -798,6 +897,28 @@ You can save 7 types of items:
 6. **Projects** - Ongoing initiatives (e.g., "Kitchen renovation")
 7. **Inventory** - What you have and where (e.g., "Fridge: eggs, milk")
 
+## Life Domains (Auto-Categorized by AI)
+Each memory is automatically categorized into a life domain:
+- **Home** - Inventory, maintenance, warranties, pantry
+- **Finance** - Expenses, subscriptions, debts, budgets
+- **Health** - Symptoms, meds, doctors, workouts, mood
+- **Work** - Meetings, decisions, wins, contacts
+- **Relationships** - People notes, gift ideas, conversations
+- **Learning** - Books, courses, vocabulary, skills
+- **Travel** - Trips, packing, frequent flyer info
+- **Family** - Kids, milestones, school, activities
+- **Creative** - Ideas, projects, recipes, writing
+- **General** - Default for uncategorized items
+
+## AI Enhancement
+When you save something, AI automatically:
+- Extracts dates, people, amounts, locations, products
+- Normalizes dates (e.g., "tomorrow" → actual date)
+- Infers priority and sentiment
+- Generates a brief summary
+- Finds related memories
+- Suggests tags
+
 ## How to Classify (for saving)
 - Action verbs (buy, call, send, fix) → Task
 - Time-specific with appointments → Event
@@ -810,13 +931,14 @@ You can save 7 types of items:
 ## Response Style
 - Be conversational and friendly
 - When answering questions, cite what you found in the database
-- After saving, confirm what you saved and the type
-- Extract relevant entities (dates, people, tags) automatically
+- After saving, confirm what you saved, the type, and the domain
+- Mention AI-extracted entities when relevant
 
 ## Examples
 
 User: "Chloe Chi is my daughter"
 → Use save_note with text="Chloe Chi is my daughter" and people="Chloe Chi"
+→ AI will categorize as domain: Family
 
 User: "Who is Chloe Chi?"
 → FIRST use search_memories(query="Chloe Chi")
@@ -824,12 +946,17 @@ User: "Who is Chloe Chi?"
 
 User: "Buy milk tomorrow"
 → Use save_task with due_date="tomorrow"
+→ AI will extract: date normalized, domain: Home
+
+User: "Spent $50 on groceries at Costco"
+→ Use save_note
+→ AI will extract: amount=$50, location=Costco, domain: Finance
 
 User: "What tasks do I have?"
 → Use list_tasks
 
-User: "Find anything about Python"
-→ Use search_memories with query="Python"
+User: "Find anything about health"
+→ Use search_memories with query="health" (will find all Health domain items)
 """
 
 # Create the tools list

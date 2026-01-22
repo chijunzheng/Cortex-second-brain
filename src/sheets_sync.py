@@ -133,16 +133,19 @@ def _add_headers_if_needed():
         # Check if Master_Index has headers
         result = service.spreadsheets().values().get(
             spreadsheetId=_SPREADSHEET_ID,
-            range=f"{MASTER_INDEX_SHEET}!A1:F1"
+            range=f"{MASTER_INDEX_SHEET}!A1:K1"
         ).execute()
 
         if not result.get('values'):
-            # Add Master_Index headers
+            # Add Master_Index headers with enhanced columns
             service.spreadsheets().values().update(
                 spreadsheetId=_SPREADSHEET_ID,
-                range=f"{MASTER_INDEX_SHEET}!A1:F1",
+                range=f"{MASTER_INDEX_SHEET}!A1:K1",
                 valueInputOption='RAW',
-                body={'values': [['ID', 'Date', 'Type', 'Text', 'Status', 'Entities']]}
+                body={'values': [[
+                    'ID', 'Date', 'Type', 'Domain', 'Summary', 'Text',
+                    'Status', 'Priority', 'Entities', 'Tags', 'Expires'
+                ]]}
             ).execute()
 
         # Check if _System_Logs has headers
@@ -227,10 +230,12 @@ def get_logs_store() -> list[dict]:
 
 def append_to_master_index(memory, allow_retry: bool = True) -> bool:
     """
-    Append a new row to the Master_Index sheet.
+    Append a new row to the Master_Index sheet with enhanced columns.
 
     In production: Appends to real Google Sheets
     In development: Appends to in-memory store
+
+    Columns: ID, Date, Type, Domain, Summary, Text, Status, Priority, Entities, Tags, Expires
 
     Args:
         memory: The Memory object to add
@@ -260,13 +265,50 @@ def append_to_master_index(memory, allow_retry: bool = True) -> bool:
     # Get status value
     status_value = memory.status.value if hasattr(memory.status, "value") else memory.status
 
+    # Get domain value (new field)
+    domain_value = "General"  # Default
+    if hasattr(memory, 'domain') and memory.domain:
+        domain_value = memory.domain.value if hasattr(memory.domain, 'value') else str(memory.domain)
+
+    # Get summary (new field)
+    summary_value = ""
+    if hasattr(memory, 'summary') and memory.summary:
+        summary_value = memory.summary[:100]  # Max 100 chars for summary column
+
+    # Get priority (new field)
+    priority_value = "Medium"  # Default
+    if hasattr(memory, 'metadata') and memory.metadata:
+        if isinstance(memory.metadata, dict):
+            priority_value = memory.metadata.get('priority', 'Medium')
+        elif hasattr(memory.metadata, 'priority'):
+            priority_value = memory.metadata.priority.value if hasattr(memory.metadata.priority, 'value') else str(memory.metadata.priority)
+
+    # Get expiration date (new field)
+    expires_value = ""
+    if hasattr(memory, 'metadata') and memory.metadata:
+        if isinstance(memory.metadata, dict):
+            expires_value = memory.metadata.get('expires_at', '') or ''
+        elif hasattr(memory.metadata, 'expires_at'):
+            expires_value = memory.metadata.expires_at or ''
+
     # Format entities as readable string
     entities_str = ""
+    tags_str = ""
     if memory.entities:
+        entities_dict = memory.entities if isinstance(memory.entities, dict) else {}
         parts = []
-        for key, value in memory.entities.items():
-            if isinstance(value, list):
+        for key, value in entities_dict.items():
+            if key == 'tags':
+                # Tags go in their own column
+                if isinstance(value, list):
+                    tags_str = ", ".join(str(v) for v in value)
+                else:
+                    tags_str = str(value)
+            elif isinstance(value, list):
                 parts.append(f"{key}: {', '.join(str(v) for v in value)}")
+            elif isinstance(value, dict):
+                # Handle nested dicts (like extracted entities)
+                parts.append(f"{key}: {str(value)[:50]}")
             else:
                 parts.append(f"{key}: {value}")
         entities_str = "; ".join(parts)
@@ -275,9 +317,14 @@ def append_to_master_index(memory, allow_retry: bool = True) -> bool:
         "ID": memory.id,
         "Date": memory.created_at,
         "Type": memory.memory_type.value,
-        "Text": full_text,  # Full text, not preview
+        "Domain": domain_value,
+        "Summary": summary_value,
+        "Text": full_text,
         "Status": status_value,
-        "Entities": entities_str,  # Human-readable entities
+        "Priority": priority_value,
+        "Entities": entities_str,
+        "Tags": tags_str,
+        "Expires": expires_value,
     }
 
     # Production: Use real Google Sheets API
@@ -287,21 +334,26 @@ def append_to_master_index(memory, allow_retry: bool = True) -> bool:
             service = _get_sheets_service()
 
             if service:
-                # Append row to sheet with full data
+                # Append row to sheet with enhanced data
                 values = [[
                     row_data["ID"],
                     row_data["Date"],
                     row_data["Type"],
-                    row_data["Text"],  # Full text
+                    row_data["Domain"],
+                    row_data["Summary"],
+                    row_data["Text"],
                     row_data["Status"],
-                    row_data["Entities"],  # Readable entities
+                    row_data["Priority"],
+                    row_data["Entities"],
+                    row_data["Tags"],
+                    row_data["Expires"],
                 ]]
 
-                print(f"[Sheets] Appending row for {row_data['ID']}: {row_data['Text'][:50]}...")
+                print(f"[Sheets] Appending row for {row_data['ID']}: {row_data['Summary'] or row_data['Text'][:50]}...")
 
                 service.spreadsheets().values().append(
                     spreadsheetId=_SPREADSHEET_ID,
-                    range=f"{MASTER_INDEX_SHEET}!A:F",
+                    range=f"{MASTER_INDEX_SHEET}!A:K",
                     valueInputOption='RAW',
                     insertDataOption='INSERT_ROWS',
                     body={'values': values}
@@ -321,7 +373,7 @@ def append_to_master_index(memory, allow_retry: bool = True) -> bool:
             raise SheetsError(f"Failed to append to Sheets: {e}")
 
     # Development: Use in-memory store
-    print(f"[Sheets-Dev] Storing {row_data['ID']}: {row_data['Text'][:50]}...")
+    print(f"[Sheets-Dev] Storing {row_data['ID']}: {row_data['Summary'] or row_data['Text'][:50]}...")
     _sheets_store.append(row_data)
     return True
 
