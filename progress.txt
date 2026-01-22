@@ -229,6 +229,66 @@ Last Updated: 2026-01-21
 - **F050-F055**: Security & Performance
 - **F056-F062**: Inventory, Shortcuts, Multi-turn
 
+## Session 6: Features F029, F030-F032, F041-F047, F050-F051, F056-F060 (TDD Feature Agent)
+
+### Completed
+- F029: Recurring detection (daily, weekly, biweekly, monthly, quarterly, yearly)
+- F030-F032: Linking features (task-project links, idea promotion)
+- F041-F044: UX features (help command, conversational responses, buttons, why explanation)
+- F045-F047: Digest features (weekly digest, upcoming events, pending tasks)
+- F050-F051: Security features (prompt injection detection, input sanitization)
+- F056-F057: Inventory management (low stock alerts, inventory update detection)
+- F058-F060: Shortcuts (!task, !find, #hashtags)
+
+### Implementation Highlights
+- **Recurring detection**: Pattern matching for rent, bills, subscriptions, etc.
+- **Linking**: In-place type promotion preserving memory IDs
+- **UX**: Help card with all 7 types and commands, Why explanation with reasoning
+- **Digests**: Type counts, highlights, date sorting, status filtering
+- **Security**: 8 injection patterns, null byte removal, control char sanitization
+- **Inventory**: Low stock patterns, add/remove action detection
+
+### Git Commits (this session)
+- e695376: feat(security): implement F050-F051 prompt injection detection and input sanitization
+- 7abca95: feat(linking): implement F030-F032 memory linking and promotion
+- a02c43d: feat(extraction): implement F029 recurring pattern detection
+- 93643a9: feat(ux): implement F041-F044 user experience features
+- 39c1beb: feat(digest): implement F045-F047 digest and summary features
+- a713ead: feat(inventory): implement F056-F057 inventory management
+
+### Status
+- **Completed: 43/62 features**
+- **Tests passing: 274**
+- **Remaining failing: 21 (unimplemented features)**
+
+### Features Completed (All)
+| Feature | Name | Category |
+|---------|------|----------|
+| F001 | Text capture via chat | capture |
+| F002-F008 | Classification (7 types) | classification |
+| F009-F012 | Tiered confidence | classification |
+| F015 | System logging | storage |
+| F016-F020 | Retrieval features | retrieval |
+| F021-F023, F025 | Edit/Delete/Mark done/Change type | edit |
+| F026-F028 | Entity extraction | extraction |
+| F029 | Recurring detection | extraction |
+| F030-F032 | Linking (task-project, idea promotion) | linking |
+| F036 | Empty input handling | error |
+| F041-F044 | UX features (help, buttons, why) | ux |
+| F045-F047 | Digest features | digest |
+| F050-F051 | Security (injection, sanitization) | security |
+| F056-F057 | Inventory management | inventory |
+| F058-F060 | Shortcuts | shortcuts |
+
+### Remaining Features
+- **F024**: Undo (needs soft delete with 30s TTL)
+- **F033-F035**: Media capture (image, PDF, voice) - needs Cloud Storage
+- **F037-F040**: Error handling (failure simulation)
+- **F048-F049**: Persistence verification (needs real databases)
+- **F052**: Rate limiting
+- **F053-F055**: Performance testing
+- **F061-F062**: Multi-turn context
+
 ## Next Steps
 1. Deploy to Cloud Run for real-world testing
 2. Connect to actual Firestore and Google Sheets
