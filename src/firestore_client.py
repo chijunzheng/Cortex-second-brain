@@ -177,6 +177,27 @@ def list_by_type(memory_type: MemoryType, limit: int = 20) -> list[Memory]:
     return filtered_memories[:limit]
 
 
+def get_memories_by_project(project_id: str) -> list[Memory]:
+    """
+    Get all memories linked to a specific project.
+
+    Filters memories by project_id and returns all matches. Useful for
+    getting all tasks associated with a project.
+
+    Args:
+        project_id: The project ID to filter by
+
+    Returns:
+        List of memories linked to that project (any type)
+    """
+    if not _memory_store:
+        return []
+
+    return [
+        memory for memory in _memory_store.values() if memory.project_id == project_id
+    ]
+
+
 def generate_embedding(text: str) -> list[float]:
     """
     Generate a 768-dimensional embedding for text.

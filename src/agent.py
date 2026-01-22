@@ -1364,3 +1364,114 @@ def search(query: str, limit: int = 5) -> list[Memory]:
     scored_memories.sort(key=lambda x: x[0], reverse=True)
 
     return [memory for _, memory in scored_memories[:limit]]
+
+
+# =============================================================================
+# Linking Features (F030-F032)
+# =============================================================================
+# These functions handle memory relationships:
+# - Linking tasks to projects (F030)
+# - Promoting ideas to projects (F031)
+# - Promoting ideas to tasks (F032)
+
+
+def promote_to_project(memory_id: str) -> Optional[Memory]:
+    """
+    Promote an Idea to a Project (F031).
+
+    Converts an existing Idea-type memory to a Project-type memory.
+    The promotion is done in-place (same ID preserved) by updating
+    the memory_type and status fields.
+
+    Only Ideas can be promoted to Projects.
+
+    Args:
+        memory_id: The ID of the Idea to promote
+
+    Returns:
+        The promoted Memory as a Project if successful, None if:
+        - Memory doesn't exist
+        - Memory is not an Idea type
+
+    Examples:
+        >>> # Create an idea
+        >>> idea = Memory(id="idea-1", text="Build garden", memory_type=MemoryType.IDEA, ...)
+        >>> save_memory(idea)
+        >>> # Promote to project
+        >>> project = promote_to_project("idea-1")
+        >>> project.memory_type
+        MemoryType.PROJECT
+    """
+    from .firestore_client import get_memory, update_memory
+
+    # Retrieve the memory
+    memory = get_memory(memory_id)
+    if memory is None:
+        return None
+
+    # Only Ideas can be promoted to Projects
+    if memory.memory_type != MemoryType.IDEA:
+        return None
+
+    # Promote to Project with Active status
+    update_memory(
+        memory_id,
+        {
+            "memory_type": MemoryType.PROJECT,
+            "status": MemoryStatus.ACTIVE,
+        },
+    )
+
+    # Return the updated memory
+    return get_memory(memory_id)
+
+
+def promote_to_task(memory_id: str) -> Optional[Memory]:
+    """
+    Promote an Idea to a Task (F032).
+
+    Converts an existing Idea-type memory to a Task-type memory.
+    The promotion is done in-place (same ID preserved) by updating
+    the memory_type field. Status remains PENDING for tasks.
+
+    Only Ideas can be promoted to Tasks.
+
+    Args:
+        memory_id: The ID of the Idea to promote
+
+    Returns:
+        The promoted Memory as a Task if successful, None if:
+        - Memory doesn't exist
+        - Memory is not an Idea type
+
+    Examples:
+        >>> # Create an idea
+        >>> idea = Memory(id="idea-1", text="Try new restaurant", memory_type=MemoryType.IDEA, ...)
+        >>> save_memory(idea)
+        >>> # Promote to task
+        >>> task = promote_to_task("idea-1")
+        >>> task.memory_type
+        MemoryType.TASK
+    """
+    from .firestore_client import get_memory, update_memory
+
+    # Retrieve the memory
+    memory = get_memory(memory_id)
+    if memory is None:
+        return None
+
+    # Only Ideas can be promoted to Tasks
+    if memory.memory_type != MemoryType.IDEA:
+        return None
+
+    # Promote to Task with Pending status
+    update_memory(
+        memory_id,
+        {
+            "memory_type": MemoryType.TASK,
+            "status": MemoryStatus.PENDING,
+        },
+    )
+
+    # Return the updated memory
+    return get_memory(memory_id)
