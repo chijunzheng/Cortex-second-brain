@@ -12,7 +12,17 @@ from datetime import datetime, timezone
 
 from flask import Flask, jsonify, request
 
-from .agent import Memory, MemoryStatus, classify, generate_response
+from .agent import (
+    Memory,
+    MemoryStatus,
+    classify,
+    extract_hashtags,
+    format_search_results,
+    generate_response,
+    parse_force_type_command,
+    search,
+    strip_hashtags,
+)
 from .firestore_client import save_memory
 from .sheets_sync import append_to_master_index, log_action
 
@@ -83,23 +93,79 @@ def chat_webhook():
             400,
         )
 
+    # =========================================================================
+    # F059: Check for !find search command
+    # =========================================================================
+    # If text starts with "!find", execute search and return results without saving
+    # We check for both "!find " (with space) and "!find" (exact match) to handle
+    # the edge case where someone types "!find " with trailing whitespace
+    text_lower = text.lower()
+    if text_lower.startswith("!find ") or text_lower == "!find":
+        # Remove "!find" prefix (handles both "!find query" and "!find ")
+        query = text[5:].strip() if len(text) > 5 else ""
+        if not query:
+            return jsonify({"text": "Please provide a search query after !find"}), 200
+
+        results = search(query)
+        response = format_search_results(results)
+
+        # Log the search action
+        latency_ms = int((time.time() - start_time) * 1000)
+        log_action(text, "Search executed", 1.0, latency_ms)
+
+        return jsonify(response), 200
+
+    # =========================================================================
+    # F060: Extract hashtags from input
+    # =========================================================================
+    # Extract tags before any other processing so they're available for metadata
+    tags = extract_hashtags(text)
+
+    # =========================================================================
+    # F058: Check for force type commands (!task, !event, etc.)
+    # =========================================================================
+    forced_type_result = parse_force_type_command(text)
+
+    if forced_type_result:
+        # User explicitly specified the type - use it with high confidence
+        forced_type, remaining_text = forced_type_result
+        memory_type = forced_type
+        confidence = 1.0  # Force type commands have 100% confidence
+        # Use the remaining text (with command stripped) for the memory
+        text_for_memory = remaining_text
+        # Extract entities from the remaining text
+        from .agent import extract_entities
+
+        entities = extract_entities(remaining_text)
+        reasoning = f"Forced type via !{forced_type.value.lower()} command"
+    else:
+        # Normal classification flow (F002-F012)
+        classification = classify(text)
+        memory_type = classification.memory_type
+        confidence = classification.confidence
+        entities = classification.entities
+        reasoning = classification.reasoning
+        # Keep the original text (optionally strip hashtags from stored text)
+        text_for_memory = strip_hashtags(text) if tags else text
+
+    # Add extracted tags to entities (F060)
+    if tags:
+        entities["tags"] = tags
+
     # Generate a unique ID for this memory
     memory_id = generate_memory_id()
 
     # Get current timestamp in ISO format
     created_at = datetime.now(timezone.utc).isoformat()
 
-    # Classify the input text using the rule-based classifier (F002-F012)
-    classification = classify(text)
-
     # Create the Memory object with classification results
     memory = Memory(
         id=memory_id,
-        text=text,
-        memory_type=classification.memory_type,
+        text=text_for_memory,
+        memory_type=memory_type,
         status=MemoryStatus.PENDING,
-        confidence=classification.confidence,
-        entities=classification.entities,
+        confidence=confidence,
+        entities=entities,
         created_at=created_at,
     )
 

@@ -6,6 +6,7 @@ and orchestration of the Second Brain system.
 """
 
 import html
+import re
 from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
@@ -34,6 +35,162 @@ class MemoryStatus(Enum):
     ARCHIVED = "Archived"
     ACTIVE = "Active"  # For projects
     ON_HOLD = "On Hold"  # For projects
+
+
+# =============================================================================
+# Command Shortcuts (F058-F060)
+# =============================================================================
+# These functions implement command shortcuts for forcing type classification,
+# triggering search mode, and extracting hashtags from input.
+
+
+# Mapping from !command prefixes to MemoryType (F058)
+_FORCE_TYPE_COMMANDS: dict[str, "MemoryType"] = {
+    "!task": MemoryType.TASK,
+    "!event": MemoryType.EVENT,
+    "!note": MemoryType.NOTE,
+    "!idea": MemoryType.IDEA,
+    "!project": MemoryType.PROJECT,
+    "!memory": MemoryType.MEMORY,
+    "!inventory": MemoryType.INVENTORY,
+}
+
+
+def parse_force_type_command(text: str) -> tuple[MemoryType, str] | None:
+    """
+    Parse !type commands and return (type, remaining_text).
+
+    Checks if the text starts with a force type command like !task, !event, etc.
+    If found, returns the corresponding MemoryType and the remaining text
+    with the command prefix stripped.
+
+    Args:
+        text: The input text to parse
+
+    Returns:
+        Tuple of (MemoryType, remaining_text) if a command is found,
+        None otherwise
+
+    Examples:
+        >>> parse_force_type_command("!task Blueberries")
+        (MemoryType.TASK, "Blueberries")
+        >>> parse_force_type_command("Buy milk")
+        None
+    """
+    text_lower = text.lower()
+
+    for cmd, mem_type in _FORCE_TYPE_COMMANDS.items():
+        # Check if text starts with the command followed by a space
+        if text_lower.startswith(cmd + " "):
+            # Extract the remaining text after the command, preserving original case
+            remaining = text[len(cmd) :].strip()
+            return (mem_type, remaining)
+
+    return None
+
+
+def extract_hashtags(text: str) -> list[str]:
+    """
+    Extract #hashtags from text.
+
+    Finds all words prefixed with # and returns them as a list of tags
+    (without the # prefix). Tags are returned in the order they appear
+    in the text.
+
+    Args:
+        text: The input text to extract tags from
+
+    Returns:
+        List of tag strings (without # prefix)
+
+    Examples:
+        >>> extract_hashtags("Great article #toread #leadership")
+        ["toread", "leadership"]
+        >>> extract_hashtags("No tags here")
+        []
+    """
+    # Match # followed by word characters (letters, numbers, underscore)
+    # The parentheses capture just the tag name without the #
+    return re.findall(r"#(\w+)", text)
+
+
+def strip_hashtags(text: str) -> str:
+    """
+    Remove #hashtags from text, leaving the rest intact.
+
+    Removes hashtags and any surrounding whitespace, then normalizes
+    multiple spaces to single spaces.
+
+    Args:
+        text: The input text to clean
+
+    Returns:
+        Text with hashtags removed and whitespace normalized
+
+    Examples:
+        >>> strip_hashtags("Great article #toread #leadership")
+        "Great article"
+    """
+    # Remove hashtags
+    cleaned = re.sub(r"\s*#\w+", "", text)
+    # Normalize whitespace
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+def format_search_results(results: list["Memory"]) -> dict:
+    """
+    Format search results as a Google Chat card.
+
+    Creates a card with a list of matching memories, showing
+    the type, a preview of the text, and the memory ID.
+
+    Args:
+        results: List of Memory objects from search
+
+    Returns:
+        Google Chat card JSON structure
+
+    Examples:
+        >>> format_search_results([])
+        {"text": "No results found."}
+    """
+    if not results:
+        return {"text": "No results found."}
+
+    # Build widgets for each result
+    widgets = []
+    for memory in results:
+        # Create preview text (truncate if too long)
+        raw_preview = (
+            memory.text[:CARD_PREVIEW_LENGTH] + "..."
+            if len(memory.text) > CARD_PREVIEW_LENGTH
+            else memory.text
+        )
+        preview_text = html.escape(raw_preview)
+        type_name = memory.memory_type.value
+
+        widgets.append(
+            {
+                "textParagraph": {
+                    "text": f"<b>{type_name}</b>: {preview_text}\n<i>ID: {memory.id}</i>"
+                }
+            }
+        )
+
+    card = {
+        "cards": [
+            {
+                "header": {
+                    "title": "Search Results",
+                    "subtitle": f"Found {len(results)} item(s)",
+                },
+                "sections": [{"widgets": widgets}],
+            }
+        ]
+    }
+
+    return card
 
 
 @dataclass
