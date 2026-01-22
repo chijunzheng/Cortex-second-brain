@@ -1475,6 +1475,160 @@ def search(query: str, limit: int = 5) -> list[Memory]:
 
 
 # =============================================================================
+# Multi-Turn Context (F061-F062)
+# =============================================================================
+# These functions handle conversation context for follow-up questions
+# and reference resolution ("that", "it", "this").
+
+
+@dataclass
+class ConversationContext:
+    """Tracks conversation state for multi-turn interactions."""
+
+    last_memory_id: Optional[str] = None
+    last_search_results: list["Memory"] = None
+    last_search_query: Optional[str] = None
+
+    def __post_init__(self):
+        if self.last_search_results is None:
+            self.last_search_results = []
+
+
+# Global conversation context (NOTE: In production, this would be per-user/session)
+# For TDD, we use a module-level singleton.
+_conversation_context: ConversationContext = ConversationContext()
+
+
+def get_conversation_context() -> ConversationContext:
+    """Get the current conversation context."""
+    global _conversation_context
+    return _conversation_context
+
+
+def clear_conversation_context() -> None:
+    """Clear the conversation context. Used for test isolation."""
+    global _conversation_context
+    _conversation_context = ConversationContext()
+
+
+def set_last_memory(memory_id: str) -> None:
+    """
+    Set the last saved memory ID in context.
+
+    This allows commands like "add that to project" to resolve
+    "that" to the most recently saved memory.
+
+    Args:
+        memory_id: The ID of the memory just saved
+    """
+    global _conversation_context
+    _conversation_context.last_memory_id = memory_id
+
+
+def get_last_memory() -> Optional["Memory"]:
+    """
+    Get the last saved memory from context.
+
+    Returns:
+        The Memory object if available, None otherwise
+    """
+    from .firestore_client import get_memory
+
+    global _conversation_context
+    if _conversation_context.last_memory_id:
+        return get_memory(_conversation_context.last_memory_id)
+    return None
+
+
+def set_last_search_results(query: str, results: list["Memory"]) -> None:
+    """
+    Set the last search results in context.
+
+    This allows follow-up questions about search results,
+    like "When was that?" after a search.
+
+    Args:
+        query: The search query that was used
+        results: The list of memories returned
+    """
+    global _conversation_context
+    _conversation_context.last_search_query = query
+    _conversation_context.last_search_results = results
+
+
+def get_last_search_results() -> list["Memory"]:
+    """
+    Get the last search results from context.
+
+    Returns:
+        List of Memory objects from the last search
+    """
+    global _conversation_context
+    return _conversation_context.last_search_results or []
+
+
+# Reference words that can point to the last memory
+_REFERENCE_WORDS = {"that", "it", "this", "the last one", "previous"}
+
+
+def has_reference(text: str) -> bool:
+    """
+    Check if text contains a reference word.
+
+    Args:
+        text: The input text to check
+
+    Returns:
+        True if a reference word is found
+    """
+    text_lower = text.lower()
+    for ref_word in _REFERENCE_WORDS:
+        if ref_word in text_lower:
+            return True
+    return False
+
+
+def extract_reference_word(text: str) -> Optional[str]:
+    """
+    Extract the reference word from text.
+
+    Args:
+        text: The input text
+
+    Returns:
+        The reference word found, or None
+    """
+    text_lower = text.lower()
+    for ref_word in _REFERENCE_WORDS:
+        if ref_word in text_lower:
+            return ref_word
+    return None
+
+
+def resolve_reference(word: str) -> Optional["Memory"]:
+    """
+    Resolve a reference word to its target memory.
+
+    Supports references like "that", "it", "this" which
+    resolve to the last saved memory.
+
+    Args:
+        word: The reference word (e.g., "that", "it")
+
+    Returns:
+        The referenced Memory if found, None otherwise
+    """
+    word_lower = word.lower()
+
+    # Check if it's a reference word
+    if word_lower not in _REFERENCE_WORDS:
+        return None
+
+    # Resolve to last memory
+    return get_last_memory()
+
+
+# =============================================================================
 # Inventory Management (F056-F057)
 # =============================================================================
 # These functions handle inventory-specific features:
