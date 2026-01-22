@@ -78,9 +78,440 @@ def classify(text: str) -> ClassificationResult:
     Returns:
         ClassificationResult with type, confidence, and extracted entities
     """
-    # TODO: Implement classification with Vertex AI
-    # F002-F008: Classification for all 7 types
-    raise NotImplementedError("Classification not yet implemented")
+    return _rule_based_classify(text)
+
+
+# =============================================================================
+# Rule-Based Classification Engine
+# =============================================================================
+# This is a deterministic, rule-based classifier for TDD. The interface is
+# designed to be replaced by Vertex AI classification in production while
+# maintaining the same ClassificationResult contract.
+
+
+# Keyword patterns for each memory type, ordered by specificity
+# Strong keywords indicate high confidence matches
+_TASK_KEYWORDS_STRONG = {
+    "buy",
+    "call",
+    "pay",
+    "remind",
+    "schedule",
+    "send",
+    "submit",
+    "finish",
+    "complete",
+    "book",
+    "order",
+    "pick up",
+    "get",
+    "make",
+    "do",
+    "email",
+    "text",
+    "contact",
+    "return",
+    "fix",
+    "clean",
+}
+
+_EVENT_KEYWORDS_STRONG = {
+    "appointment",
+    "meeting",
+    "birthday",
+    "anniversary",
+    "wedding",
+    "deadline",
+    "due",
+    "reservation",
+    "flight",
+    "concert",
+    "party",
+    "conference",
+    "interview",
+    "exam",
+    "test",
+}
+
+# Time-related patterns that strongly indicate events
+_EVENT_TIME_PATTERNS = [
+    r"\b(at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b",  # at 3pm, at 10:30am
+    r"\b(on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b",
+    r"\b(on\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s+\d{1,2})\b",
+    r"\b(next\s+(?:week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b",
+    r"\b(tomorrow|tonight|this\s+(?:morning|afternoon|evening|weekend))\b",
+    r"\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*\s+\d{1,2})\b",
+]
+
+_INVENTORY_KEYWORDS_STRONG = {
+    "fridge",
+    "pantry",
+    "freezer",
+    "cabinet",
+    "drawer",
+    "closet",
+    "garage",
+    "storage",
+    "shelf",
+    "inventory",
+}
+
+_INVENTORY_PATTERNS = [
+    r"running\s+(?:low|out)\s+(?:of|on)",  # running low on, running out of
+    r"(?:has|have|contains?|got)\s+\w+(?:\s*,\s*\w+)+",  # has X, Y, Z
+    r"^\w+:\s*\w+(?:\s*,\s*\w+)+",  # "Location: item, item, item"
+]
+
+_NOTE_KEYWORDS_STRONG = {
+    "said",
+    "told",
+    "mentioned",
+    "noted",
+    "quote",
+    "hint",
+    "reference",
+    "takeaway",
+    "observation",
+    "fact",
+}
+
+_NOTE_PATTERNS = [
+    r"\bsaid\b",
+    r"\bhint:\s*",  # "hint: something"
+    r"\bquote:\s*",
+]
+
+_MEMORY_KEYWORDS_STRONG = {
+    "amazing",
+    "wonderful",
+    "beautiful",
+    "incredible",
+    "unforgettable",
+    "first",
+    "remember",
+    "memory",
+    "precious",
+    "milestone",
+}
+
+_MEMORY_PATTERNS = [
+    r"\bfirst\s+(?:steps?|time|day|word|tooth)\b",
+    r"\b(?:today|yesterday)\s*!",  # emotional punctuation with time
+    r"!\s*$",  # ends with exclamation (emotional)
+]
+
+_PROJECT_KEYWORDS_STRONG = {
+    "project",
+    "planning",
+    "launch",
+    "initiative",
+    "program",
+    "renovation",
+    "building",
+    "developing",
+    "creating",
+}
+
+_PROJECT_PATTERNS = [
+    r"\bproject:\s*",  # "project: something"
+    r"\bnew\s+project\b",
+    r"\bstarting\s+\w+\s+(?:project|renovation|initiative)\b",
+]
+
+_IDEA_KEYWORDS_STRONG = {
+    "idea",
+    "brainstorm",
+    "hypothetical",
+    "concept",
+}
+
+_IDEA_PATTERNS = [
+    r"\bwhat\s+if\b",  # "what if..."
+    r"\bidea:\s*",  # "idea: something"
+    r"\bmaybe\s+we\s+could\b",
+    r"\bmight\s+try\b",
+    r"\bapp\s+idea\b",  # "app idea:"
+]
+
+# Uncertainty modifiers that reduce confidence
+_UNCERTAINTY_MODIFIERS = {"maybe", "perhaps", "possibly", "might", "could"}
+
+
+def _normalize_text(text: str) -> str:
+    """Normalize text for pattern matching (lowercase, trimmed)."""
+    return text.strip().lower()
+
+
+def _count_words(text: str) -> int:
+    """Count words in text."""
+    return len(text.split())
+
+
+def _has_keyword(text_lower: str, keywords: set) -> tuple[bool, str | None]:
+    """
+    Check if any keyword from the set appears in the text.
+
+    Returns:
+        Tuple of (found, matched_keyword)
+    """
+    for keyword in keywords:
+        if keyword in text_lower:
+            return True, keyword
+    return False, None
+
+
+def _matches_pattern(text_lower: str, patterns: list[str]) -> tuple[bool, str | None]:
+    """
+    Check if text matches any of the given regex patterns.
+
+    Returns:
+        Tuple of (matched, pattern_description)
+    """
+    import re
+
+    for pattern in patterns:
+        if re.search(pattern, text_lower, re.IGNORECASE):
+            return True, pattern
+    return False, None
+
+
+def _has_uncertainty_modifier(text_lower: str) -> bool:
+    """Check if text starts with an uncertainty modifier."""
+    first_word = text_lower.split()[0] if text_lower.split() else ""
+    return first_word in _UNCERTAINTY_MODIFIERS
+
+
+def _calculate_base_confidence(word_count: int, has_strong_signal: bool) -> float:
+    """
+    Calculate base confidence based on input characteristics.
+
+    Short inputs with weak signals get lower confidence.
+    """
+    if word_count <= 1:
+        # Single word inputs: very low confidence unless extremely clear
+        return 0.35 if not has_strong_signal else 0.55
+    elif word_count == 2:
+        return 0.70 if has_strong_signal else 0.55
+    else:
+        return 0.90 if has_strong_signal else 0.75
+
+
+def _rule_based_classify(text: str) -> ClassificationResult:
+    """
+    Rule-based classification engine.
+
+    Classifies text into one of 7 memory types using keyword and pattern
+    matching. Designed to be deterministic for TDD while maintaining the
+    interface for future AI replacement.
+
+    Classification priority (checked in order):
+    1. Task with imperative verb (strongest signal - "Buy X", "Call Y")
+    2. Idea (explicit ideation signals)
+    3. Event (time-bound items with event keywords)
+    4. Project (ongoing initiatives)
+    5. Inventory (state/contents)
+    6. Note (quotes, facts, hints)
+    7. Memory (personal experiences)
+    8. Event (time patterns only, weaker signal)
+    9. Task (fallback for remaining action items)
+    """
+    import re
+
+    text_lower = _normalize_text(text)
+    word_count = _count_words(text)
+    has_uncertainty = _has_uncertainty_modifier(text_lower)
+
+    # Track matched signals for reasoning
+    matched_signals: list[str] = []
+    memory_type: MemoryType | None = None
+    base_confidence = 0.0
+
+    # Pre-compute common checks
+    first_word = text_lower.split()[0] if text_lower.split() else ""
+    is_imperative_task = first_word in _TASK_KEYWORDS_STRONG
+
+    # ==========================================================================
+    # Check for TASK with imperative verb FIRST (highest priority)
+    # "Buy milk", "Call dentist tomorrow" - action verbs at start take priority
+    # ==========================================================================
+    if is_imperative_task:
+        memory_type = MemoryType.TASK
+        matched_signals.append(f"imperative verb: '{first_word}'")
+        base_confidence = 0.92
+
+    # ==========================================================================
+    # Check for IDEA signals (explicit ideation markers)
+    # ==========================================================================
+    if memory_type is None:
+        idea_keyword_match, idea_kw = _has_keyword(text_lower, _IDEA_KEYWORDS_STRONG)
+        idea_pattern_match, idea_pattern = _matches_pattern(text_lower, _IDEA_PATTERNS)
+
+        if idea_pattern_match:
+            # Strong pattern match like "what if", "idea:", "app idea"
+            memory_type = MemoryType.IDEA
+            matched_signals.append(f"idea pattern: '{idea_pattern}'")
+            base_confidence = 0.90
+        elif idea_keyword_match:
+            memory_type = MemoryType.IDEA
+            matched_signals.append(f"idea keyword: '{idea_kw}'")
+            base_confidence = 0.85
+
+    # ==========================================================================
+    # Check for EVENT signals (time-bound items with event keywords)
+    # Only check event keywords here; time patterns alone are checked later
+    # ==========================================================================
+    if memory_type is None:
+        event_keyword_match, event_kw = _has_keyword(text_lower, _EVENT_KEYWORDS_STRONG)
+        event_time_match, _ = _matches_pattern(text_lower, _EVENT_TIME_PATTERNS)
+
+        # Events with explicit event keywords take precedence
+        if event_keyword_match:
+            memory_type = MemoryType.EVENT
+            matched_signals.append(f"event keyword: '{event_kw}'")
+            if event_time_match:
+                matched_signals.append("time pattern detected")
+                base_confidence = 0.95
+            else:
+                base_confidence = 0.90
+
+    # ==========================================================================
+    # Check for PROJECT signals
+    # ==========================================================================
+    if memory_type is None:
+        project_keyword_match, project_kw = _has_keyword(
+            text_lower, _PROJECT_KEYWORDS_STRONG
+        )
+        project_pattern_match, project_pattern = _matches_pattern(
+            text_lower, _PROJECT_PATTERNS
+        )
+
+        if project_pattern_match or project_keyword_match:
+            memory_type = MemoryType.PROJECT
+            if project_keyword_match:
+                matched_signals.append(f"project keyword: '{project_kw}'")
+            if project_pattern_match:
+                matched_signals.append(f"project pattern: '{project_pattern}'")
+            base_confidence = 0.90
+
+    # ==========================================================================
+    # Check for INVENTORY signals
+    # ==========================================================================
+    if memory_type is None:
+        inv_keyword_match, inv_kw = _has_keyword(text_lower, _INVENTORY_KEYWORDS_STRONG)
+        inv_pattern_match, inv_pattern = _matches_pattern(
+            text_lower, _INVENTORY_PATTERNS
+        )
+
+        if inv_keyword_match or inv_pattern_match:
+            memory_type = MemoryType.INVENTORY
+            if inv_keyword_match:
+                matched_signals.append(f"inventory keyword: '{inv_kw}'")
+            if inv_pattern_match:
+                matched_signals.append(f"inventory pattern detected")
+            base_confidence = 0.90
+
+    # ==========================================================================
+    # Check for NOTE signals
+    # ==========================================================================
+    if memory_type is None:
+        note_keyword_match, note_kw = _has_keyword(text_lower, _NOTE_KEYWORDS_STRONG)
+        note_pattern_match, note_pattern = _matches_pattern(text_lower, _NOTE_PATTERNS)
+
+        if note_keyword_match or note_pattern_match:
+            memory_type = MemoryType.NOTE
+            if note_keyword_match:
+                matched_signals.append(f"note keyword: '{note_kw}'")
+            if note_pattern_match:
+                matched_signals.append(f"note pattern detected")
+            base_confidence = 0.90
+
+    # ==========================================================================
+    # Check for MEMORY signals (personal experiences)
+    # ==========================================================================
+    if memory_type is None:
+        mem_keyword_match, mem_kw = _has_keyword(text_lower, _MEMORY_KEYWORDS_STRONG)
+        mem_pattern_match, mem_pattern = _matches_pattern(text_lower, _MEMORY_PATTERNS)
+
+        if mem_keyword_match or mem_pattern_match:
+            memory_type = MemoryType.MEMORY
+            if mem_keyword_match:
+                matched_signals.append(f"memory keyword: '{mem_kw}'")
+            if mem_pattern_match:
+                matched_signals.append(f"memory pattern detected")
+            base_confidence = 0.90
+
+    # ==========================================================================
+    # Check for EVENT with time patterns only (lower priority than keywords)
+    # This catches time-based items that don't have explicit event keywords
+    # but don't start with task verbs
+    # ==========================================================================
+    if memory_type is None:
+        event_time_match, _ = _matches_pattern(text_lower, _EVENT_TIME_PATTERNS)
+        if event_time_match:
+            memory_type = MemoryType.EVENT
+            matched_signals.append("time pattern detected (without event keyword)")
+            base_confidence = 0.85  # Lower confidence without explicit event keyword
+
+    # ==========================================================================
+    # Check for TASK signals (non-imperative action items)
+    # Imperative tasks are already handled at the top of the function
+    # ==========================================================================
+    if memory_type is None:
+        task_keyword_match, task_kw = _has_keyword(text_lower, _TASK_KEYWORDS_STRONG)
+        if task_keyword_match:
+            memory_type = MemoryType.TASK
+            matched_signals.append(f"task keyword: '{task_kw}'")
+            base_confidence = 0.85
+
+    # ==========================================================================
+    # Default: No clear signal - use Task as default but with low confidence
+    # ==========================================================================
+    if memory_type is None:
+        memory_type = MemoryType.TASK
+        matched_signals.append("no strong signal detected, defaulting to Task")
+        # Short inputs get lower confidence but not very low
+        # Single words like "Blueberries" should still be actionable (0.50-0.69)
+        # Only extremely short/meaningless inputs like "X" get very low (<0.50)
+        if word_count <= 1:
+            # Single character or very short meaningless input
+            if len(text.strip()) <= 2:
+                base_confidence = 0.35  # Very low - needs clarification
+            else:
+                base_confidence = 0.55  # Low - soft suggestion
+        elif word_count == 2:
+            base_confidence = 0.60
+        else:
+            base_confidence = 0.65
+
+    # ==========================================================================
+    # Apply confidence adjustments
+    # ==========================================================================
+    final_confidence = base_confidence
+
+    # Reduce confidence for uncertainty modifiers
+    if has_uncertainty:
+        final_confidence = min(final_confidence * 0.85, 0.80)
+        matched_signals.append("uncertainty modifier detected, reducing confidence")
+
+    # Reduce confidence for very short inputs
+    if word_count <= 1 and base_confidence > 0.50:
+        final_confidence = min(final_confidence, 0.55)
+        matched_signals.append("very short input, capping confidence")
+
+    # Clamp confidence to valid range
+    final_confidence = max(0.10, min(0.99, final_confidence))
+
+    # Build reasoning string
+    reasoning = (
+        f"Classified as {memory_type.value}. Signals: {'; '.join(matched_signals)}"
+    )
+
+    return ClassificationResult(
+        memory_type=memory_type,
+        confidence=final_confidence,
+        entities={},  # Entity extraction will be implemented in F026-F028
+        reasoning=reasoning,
+    )
 
 
 def extract_entities(text: str) -> dict:

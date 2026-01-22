@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 from flask import Flask, jsonify, request
 
-from .agent import Memory, MemoryStatus, MemoryType, generate_response
+from .agent import Memory, MemoryStatus, classify, generate_response
 from .firestore_client import save_memory
 from .sheets_sync import append_to_master_index
 
@@ -19,7 +19,6 @@ app = Flask(__name__)
 
 # Configuration constants
 MAX_TEXT_LENGTH = 10000  # Maximum characters for captured text
-DEFAULT_CONFIDENCE = 0.85  # Default classification confidence for F001
 
 
 def generate_memory_id() -> str:
@@ -86,18 +85,17 @@ def chat_webhook():
     # Get current timestamp in ISO format
     created_at = datetime.now(timezone.utc).isoformat()
 
-    # For F001, use a default classification (Task with DEFAULT_CONFIDENCE)
-    # This will be replaced with actual AI classification in F002-F008
-    default_type = MemoryType.TASK
+    # Classify the input text using the rule-based classifier (F002-F012)
+    classification = classify(text)
 
-    # Create the Memory object
+    # Create the Memory object with classification results
     memory = Memory(
         id=memory_id,
         text=text,
-        memory_type=default_type,
+        memory_type=classification.memory_type,
         status=MemoryStatus.PENDING,
-        confidence=DEFAULT_CONFIDENCE,
-        entities={},
+        confidence=classification.confidence,
+        entities=classification.entities,
         created_at=created_at,
     )
 

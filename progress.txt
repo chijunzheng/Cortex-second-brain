@@ -70,9 +70,51 @@ Last Updated: 2026-01-21
 - src/sheets_sync.py: Sheets sync operations (stubs)
 - tests/: Test files with failing tests
 
+## Session 2: Feature F001 Implementation (TDD Feature Agent)
+
+### Completed
+- Feature F001: Text capture via chat - COMPLETE
+  - Implemented by: coder agent
+  - Reviewed by: code-review agent
+  - All 4 test cases passing
+
+### Sub-Agent Handoffs
+- **Coder Agent**: Implemented /chat webhook, in-memory Firestore/Sheets mocks, Google Chat card responses
+- **Code-Review Agent**: Found 11 issues (1 critical, 3 high, 5 medium, 2 low)
+  - C001: Input length validation (FIXED)
+  - H001: HTML escaping in cards (FIXED)
+  - H002: Thread-unsafe global state (DOCUMENTED)
+  - H003: Test isolation (FIXED with autouse fixture)
+
+### Key Implementation Decisions
+1. **In-memory mocking pattern**: Used module-level dicts/lists to mock Firestore and Sheets, allowing tests to run without GCP credentials
+2. **Default classification**: F001 uses Task type with 0.85 confidence (will be replaced by AI in F002-F008)
+3. **Memory ID format**: `cortex_` prefix with 8-char hex UUID
+4. **Google Chat cards**: Proper card API format with header, sections, action buttons
+
+### Files Modified
+- src/main.py: /chat endpoint, input validation
+- src/agent.py: generate_response() with HTML escaping
+- src/firestore_client.py: save_memory(), get_memory() (mocked)
+- src/sheets_sync.py: append_to_master_index() (mocked)
+- tests/conftest.py: Added cleanup_stores() autouse fixture
+
+### Git Commit
+- 2eb23e9: feat(capture): implement F001 text capture via chat webhook
+
+### Status
+- Completed: 1/62 features (F001)
+- Tests passing: 4/4 in TestTextCapture
+
+### Context for Next Agent
+- F001 is now complete and tested
+- In-memory stores allow tests without GCP credentials
+- Test isolation is handled automatically via conftest.py
+- Default classification is Task/0.85 - next features F002-F008 will add AI classification
+- Patterns established: dataclasses for Memory, enums for types/status, Google Chat card format
+
 ## Next Steps
-1. Implement F001 (text capture webhook)
-2. Implement F013 (Firestore save with embedding)
-3. Implement F014 (Sheets sync)
-4. Implement F002-F008 (classification for 7 types)
-5. Continue through remaining features by priority
+1. Implement F013 (Firestore save with real embedding) - requires Vertex AI
+2. Implement F014 (Sheets sync with real API) - requires Google Sheets API
+3. Implement F002-F008 (AI classification for 7 types) - requires Vertex AI
+4. Continue through remaining features by priority
