@@ -1,0 +1,981 @@
+{
+  "project_name": "Cortex (Second Brain)",
+  "created_at": "2026-01-21T00:00:00Z",
+  "complexity": "simple",
+  "total_features": 62,
+  "features": [
+    {
+      "id": "F001",
+      "category": "capture",
+      "name": "Text capture via chat",
+      "description": "User sends text message, system captures and stores it",
+      "priority": 1,
+      "dependencies": [],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send text message to chat webhook", "status": "pending"},
+        {"id": "T002", "description": "Verify message is stored in Firestore", "status": "pending"},
+        {"id": "T003", "description": "Verify row is added to Google Sheets", "status": "pending"},
+        {"id": "T004", "description": "Verify confirmation card is returned", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F002",
+      "category": "classification",
+      "name": "Classify as Task",
+      "description": "AI correctly classifies action items as Task type",
+      "priority": 1,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'Buy milk' - verify classified as Task", "status": "pending"},
+        {"id": "T002", "description": "Send 'Call dentist tomorrow' - verify classified as Task", "status": "pending"},
+        {"id": "T003", "description": "Send 'Pay electric bill' - verify classified as Task", "status": "pending"},
+        {"id": "T004", "description": "Verify metadata.type = 'Task' in Firestore", "status": "pending"},
+        {"id": "T005", "description": "Verify Type column = 'Task' in Sheets", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F003",
+      "category": "classification",
+      "name": "Classify as Event",
+      "description": "AI correctly classifies time-bound items as Event type",
+      "priority": 1,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'Doctor appointment March 15' - verify classified as Event", "status": "pending"},
+        {"id": "T002", "description": "Send 'Mom birthday next week' - verify classified as Event", "status": "pending"},
+        {"id": "T003", "description": "Send 'Team meeting at 3pm' - verify classified as Event", "status": "pending"},
+        {"id": "T004", "description": "Verify date is extracted to metadata.due_date", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F004",
+      "category": "classification",
+      "name": "Classify as Inventory",
+      "description": "AI correctly classifies state-of-things as Inventory type",
+      "priority": 1,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'Fridge: eggs, milk, cheese' - verify classified as Inventory", "status": "pending"},
+        {"id": "T002", "description": "Send 'Pantry has rice, pasta, beans' - verify classified as Inventory", "status": "pending"},
+        {"id": "T003", "description": "Send 'Running low on coffee' - verify classified as Inventory", "status": "pending"},
+        {"id": "T004", "description": "Verify metadata.location extracted (fridge/pantry/etc)", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F005",
+      "category": "classification",
+      "name": "Classify as Note",
+      "description": "AI correctly classifies quick captures and quotes as Note type",
+      "priority": 1,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'John said budget is approved' - verify classified as Note", "status": "pending"},
+        {"id": "T002", "description": "Send 'Password hint: favorite pet' - verify classified as Note", "status": "pending"},
+        {"id": "T003", "description": "Send 'Meeting takeaway: focus on Q2' - verify classified as Note", "status": "pending"},
+        {"id": "T004", "description": "Verify person name extracted to metadata.entities", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F006",
+      "category": "classification",
+      "name": "Classify as Memory",
+      "description": "AI correctly classifies personal/family moments as Memory type",
+      "priority": 1,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'Emma took her first steps today!' - verify classified as Memory", "status": "pending"},
+        {"id": "T002", "description": "Send 'Amazing sunset at the beach' - verify classified as Memory", "status": "pending"},
+        {"id": "T003", "description": "Send 'Family dinner was wonderful' - verify classified as Memory", "status": "pending"},
+        {"id": "T004", "description": "Verify metadata.sentiment captured (positive/neutral/etc)", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F007",
+      "category": "classification",
+      "name": "Classify as Project",
+      "description": "AI correctly classifies ongoing efforts as Project type",
+      "priority": 1,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'Starting kitchen renovation project' - verify classified as Project", "status": "pending"},
+        {"id": "T002", "description": "Send 'New project: Learn Spanish' - verify classified as Project", "status": "pending"},
+        {"id": "T003", "description": "Send 'Q1 product launch planning' - verify classified as Project", "status": "pending"},
+        {"id": "T004", "description": "Verify Project status defaults to 'Active'", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F008",
+      "category": "classification",
+      "name": "Classify as Idea",
+      "description": "AI correctly classifies brainstorms and quick ideas as Idea type",
+      "priority": 1,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'What if we tried meal prepping?' - verify classified as Idea", "status": "pending"},
+        {"id": "T002", "description": "Send 'App idea: grocery list tracker' - verify classified as Idea", "status": "pending"},
+        {"id": "T003", "description": "Send 'Gift idea for mom: cooking class' - verify classified as Idea", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F009",
+      "category": "classification",
+      "name": "Tiered confidence - high (0.85+)",
+      "description": "High confidence inputs auto-classify without asking",
+      "priority": 2,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'Buy groceries' - verify auto-saved as Task (no clarification)", "status": "pending"},
+        {"id": "T002", "description": "Verify confidence >= 0.85 in system logs", "status": "pending"},
+        {"id": "T003", "description": "Verify response is confirmation card, not question", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F010",
+      "category": "classification",
+      "name": "Tiered confidence - medium (0.70-0.84)",
+      "description": "Medium confidence auto-classifies but flags uncertainty",
+      "priority": 2,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send ambiguous input that scores 0.70-0.84", "status": "pending"},
+        {"id": "T002", "description": "Verify saved with uncertainty flag in response", "status": "pending"},
+        {"id": "T003", "description": "Verify 'tap to change' option in response card", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F011",
+      "category": "classification",
+      "name": "Tiered confidence - low (0.50-0.69)",
+      "description": "Low confidence shows soft suggestion with buttons",
+      "priority": 2,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'Blueberries' - verify soft suggestion shown", "status": "pending"},
+        {"id": "T002", "description": "Verify response has type selection buttons", "status": "pending"},
+        {"id": "T003", "description": "Select a type button - verify item saved correctly", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F012",
+      "category": "classification",
+      "name": "Tiered confidence - very low (<0.50)",
+      "description": "Very low confidence asks for full clarification",
+      "priority": 2,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send single letter 'X' - verify clarification requested", "status": "pending"},
+        {"id": "T002", "description": "Verify response asks 'What is this?'", "status": "pending"},
+        {"id": "T003", "description": "Reply with context - verify now classifies correctly", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F013",
+      "category": "storage",
+      "name": "Save to Firestore with embedding",
+      "description": "Memory is stored in Firestore with vector embedding",
+      "priority": 1,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send text - verify document created in Firestore memories collection", "status": "pending"},
+        {"id": "T002", "description": "Verify embedding field is 768-dimensional vector", "status": "pending"},
+        {"id": "T003", "description": "Verify id, text_chunk, created_at, metadata fields exist", "status": "pending"},
+        {"id": "T004", "description": "Verify metadata contains type and confidence", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F014",
+      "category": "storage",
+      "name": "Sync to Google Sheets",
+      "description": "Memory metadata is synced to Master_Index sheet",
+      "priority": 1,
+      "dependencies": ["F013"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send text - verify row added to Master_Index tab", "status": "pending"},
+        {"id": "T002", "description": "Verify ID column matches Firestore document ID", "status": "pending"},
+        {"id": "T003", "description": "Verify Date, Type, Preview, Status columns populated", "status": "pending"},
+        {"id": "T004", "description": "Verify Preview is first 50 chars of content", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F015",
+      "category": "storage",
+      "name": "System logging",
+      "description": "Every action is logged to _System_Logs sheet",
+      "priority": 2,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send text - verify log entry in _System_Logs tab", "status": "pending"},
+        {"id": "T002", "description": "Verify Timestamp, Input, Action, Confidence, Latency columns", "status": "pending"},
+        {"id": "T003", "description": "Verify latency is reasonable (< 5000ms)", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F016",
+      "category": "retrieval",
+      "name": "Semantic search",
+      "description": "User asks question, system finds relevant memories",
+      "priority": 1,
+      "dependencies": ["F013"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create memory 'John agreed to $5k budget'", "status": "pending"},
+        {"id": "T002", "description": "Ask 'What did John agree to?' - verify memory found", "status": "pending"},
+        {"id": "T003", "description": "Ask 'budget agreements' - verify memory found", "status": "pending"},
+        {"id": "T004", "description": "Verify response synthesizes answer from retrieved memory", "status": "pending"},
+        {"id": "T005", "description": "Verify sources are cited in response", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F017",
+      "category": "retrieval",
+      "name": "Browse by type",
+      "description": "User can list all items of a specific type",
+      "priority": 2,
+      "dependencies": ["F013"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create 3 Tasks, 2 Events, 1 Note", "status": "pending"},
+        {"id": "T002", "description": "Ask 'Show all Tasks' - verify only 3 Tasks returned", "status": "pending"},
+        {"id": "T003", "description": "Ask 'Show my Events' - verify only 2 Events returned", "status": "pending"},
+        {"id": "T004", "description": "Verify items listed in reverse chronological order", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F018",
+      "category": "retrieval",
+      "name": "Inventory query",
+      "description": "User asks about inventory state and gets current contents",
+      "priority": 2,
+      "dependencies": ["F004"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create inventory 'Fridge: eggs, milk'", "status": "pending"},
+        {"id": "T002", "description": "Ask 'What's in my fridge?' - verify contents returned", "status": "pending"},
+        {"id": "T003", "description": "Update inventory 'Fridge: now has cheese too'", "status": "pending"},
+        {"id": "T004", "description": "Ask again - verify updated contents shown", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F019",
+      "category": "retrieval",
+      "name": "Memory lane query",
+      "description": "User can browse memories by time period",
+      "priority": 3,
+      "dependencies": ["F006"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create several Memory entries with different dates", "status": "pending"},
+        {"id": "T002", "description": "Ask 'Show December memories' - verify filtered correctly", "status": "pending"},
+        {"id": "T003", "description": "Ask 'What happened last week?' - verify recent memories shown", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F020",
+      "category": "retrieval",
+      "name": "Project status query",
+      "description": "User asks about project progress and gets summary",
+      "priority": 3,
+      "dependencies": ["F007"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create Project 'Kitchen Reno'", "status": "pending"},
+        {"id": "T002", "description": "Add 3 Tasks linked to project", "status": "pending"},
+        {"id": "T003", "description": "Ask 'How is Kitchen Reno going?' - verify summary with task count", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F021",
+      "category": "edit",
+      "name": "Edit memory via chat",
+      "description": "User can edit existing memory content",
+      "priority": 1,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create memory 'Buy mlk'", "status": "pending"},
+        {"id": "T002", "description": "Send '!edit [id] Buy milk' or use edit button", "status": "pending"},
+        {"id": "T003", "description": "Verify Firestore document updated", "status": "pending"},
+        {"id": "T004", "description": "Verify Sheets row updated", "status": "pending"},
+        {"id": "T005", "description": "Verify updated_at timestamp changed", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F022",
+      "category": "edit",
+      "name": "Delete memory via chat",
+      "description": "User can delete existing memory",
+      "priority": 1,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create memory 'Test delete'", "status": "pending"},
+        {"id": "T002", "description": "Send '!delete [id]' or use delete button", "status": "pending"},
+        {"id": "T003", "description": "Verify Firestore document deleted", "status": "pending"},
+        {"id": "T004", "description": "Verify Sheets row removed", "status": "pending"},
+        {"id": "T005", "description": "Verify confirmation message shown", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F023",
+      "category": "edit",
+      "name": "Mark task as done",
+      "description": "User can mark a Task as completed",
+      "priority": 2,
+      "dependencies": ["F002"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create Task 'Buy groceries'", "status": "pending"},
+        {"id": "T002", "description": "Send 'Done: Buy groceries' or click Done button", "status": "pending"},
+        {"id": "T003", "description": "Verify status changed to 'Done' in Firestore", "status": "pending"},
+        {"id": "T004", "description": "Verify Status column updated in Sheets", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F024",
+      "category": "edit",
+      "name": "Undo last action",
+      "description": "User can undo within 30 seconds of action",
+      "priority": 3,
+      "dependencies": ["F021", "F022"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Delete a memory", "status": "pending"},
+        {"id": "T002", "description": "Click Undo within 30 seconds", "status": "pending"},
+        {"id": "T003", "description": "Verify memory restored in Firestore", "status": "pending"},
+        {"id": "T004", "description": "Verify memory restored in Sheets", "status": "pending"},
+        {"id": "T005", "description": "Try Undo after 30 seconds - verify it fails gracefully", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F025",
+      "category": "edit",
+      "name": "Change memory type",
+      "description": "User can reclassify a memory to different type",
+      "priority": 2,
+      "dependencies": ["F021"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create memory classified as Note", "status": "pending"},
+        {"id": "T002", "description": "Reclassify to Task using edit or button", "status": "pending"},
+        {"id": "T003", "description": "Verify type updated in Firestore metadata", "status": "pending"},
+        {"id": "T004", "description": "Verify Type column updated in Sheets", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F026",
+      "category": "extraction",
+      "name": "Date extraction",
+      "description": "System extracts dates from natural language",
+      "priority": 2,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'Doctor next Tuesday' - verify date extracted", "status": "pending"},
+        {"id": "T002", "description": "Send 'Meeting on March 15' - verify date extracted", "status": "pending"},
+        {"id": "T003", "description": "Send 'Call mom tomorrow' - verify date is tomorrow", "status": "pending"},
+        {"id": "T004", "description": "Verify extracted date stored in metadata.due_date", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F027",
+      "category": "extraction",
+      "name": "Person extraction",
+      "description": "System extracts person names from content",
+      "priority": 2,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'John said budget approved' - verify 'John' extracted", "status": "pending"},
+        {"id": "T002", "description": "Send 'Meeting with Sarah and Mike' - verify both names extracted", "status": "pending"},
+        {"id": "T003", "description": "Verify extracted names in metadata.entities", "status": "pending"},
+        {"id": "T004", "description": "Ask 'What did John say?' - verify search finds the memory", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F028",
+      "category": "extraction",
+      "name": "Amount extraction",
+      "description": "System extracts monetary amounts from content",
+      "priority": 3,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'Budget is $5000' - verify amount extracted", "status": "pending"},
+        {"id": "T002", "description": "Send 'Paid $50 for groceries' - verify amount extracted", "status": "pending"},
+        {"id": "T003", "description": "Verify amount in metadata.entities", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F029",
+      "category": "extraction",
+      "name": "Recurring detection",
+      "description": "System detects recurring patterns and suggests recurrence",
+      "priority": 3,
+      "dependencies": ["F002"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'Pay rent' - verify system asks 'monthly?'", "status": "pending"},
+        {"id": "T002", "description": "Confirm monthly - verify metadata.recurring = 'monthly'", "status": "pending"},
+        {"id": "T003", "description": "Send 'Weekly standup' - verify suggests 'weekly' recurrence", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F030",
+      "category": "linking",
+      "name": "Link task to project",
+      "description": "User can associate a task with an existing project",
+      "priority": 2,
+      "dependencies": ["F002", "F007"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create Project 'Kitchen Reno'", "status": "pending"},
+        {"id": "T002", "description": "Create Task 'Buy paint' and link to Kitchen Reno", "status": "pending"},
+        {"id": "T003", "description": "Verify task has project_id in metadata", "status": "pending"},
+        {"id": "T004", "description": "Ask about Kitchen Reno - verify linked task mentioned", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F031",
+      "category": "linking",
+      "name": "Promote idea to project",
+      "description": "User can convert an idea into a project",
+      "priority": 3,
+      "dependencies": ["F007", "F008"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create Idea 'Build a garden'", "status": "pending"},
+        {"id": "T002", "description": "Send 'Make that idea a project'", "status": "pending"},
+        {"id": "T003", "description": "Verify new Project created with same content", "status": "pending"},
+        {"id": "T004", "description": "Verify original Idea is archived or linked", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F032",
+      "category": "linking",
+      "name": "Promote idea to task",
+      "description": "User can convert an idea into a task",
+      "priority": 3,
+      "dependencies": ["F002", "F008"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create Idea 'Try the new restaurant'", "status": "pending"},
+        {"id": "T002", "description": "Send 'Make that idea a task'", "status": "pending"},
+        {"id": "T003", "description": "Verify new Task created", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F033",
+      "category": "capture",
+      "name": "Image capture",
+      "description": "User uploads image, system extracts and stores content",
+      "priority": 2,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Upload image of handwritten note", "status": "pending"},
+        {"id": "T002", "description": "Verify image stored in Cloud Storage", "status": "pending"},
+        {"id": "T003", "description": "Verify OCR/vision text extracted", "status": "pending"},
+        {"id": "T004", "description": "Verify gcs_uri stored in Firestore document", "status": "pending"},
+        {"id": "T005", "description": "Verify Link column populated in Sheets", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F034",
+      "category": "capture",
+      "name": "PDF capture",
+      "description": "User uploads PDF, system extracts text content",
+      "priority": 2,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Upload PDF document", "status": "pending"},
+        {"id": "T002", "description": "Verify PDF stored in Cloud Storage", "status": "pending"},
+        {"id": "T003", "description": "Verify text extracted from PDF", "status": "pending"},
+        {"id": "T004", "description": "Verify searchable by PDF content", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F035",
+      "category": "capture",
+      "name": "Voice note capture",
+      "description": "User sends voice note, system transcribes and stores",
+      "priority": 3,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send voice note via chat", "status": "pending"},
+        {"id": "T002", "description": "Verify audio transcribed to text", "status": "pending"},
+        {"id": "T003", "description": "Verify transcription stored as text_chunk", "status": "pending"},
+        {"id": "T004", "description": "Verify metadata.source = 'voice'", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F036",
+      "category": "error",
+      "name": "Handle empty input",
+      "description": "System gracefully handles empty or whitespace-only input",
+      "priority": 2,
+      "dependencies": [],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send empty message - verify helpful response", "status": "pending"},
+        {"id": "T002", "description": "Send whitespace only - verify helpful response", "status": "pending"},
+        {"id": "T003", "description": "Verify no document created in Firestore", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F037",
+      "category": "error",
+      "name": "Handle Firestore failure",
+      "description": "System handles Firestore unavailability gracefully",
+      "priority": 2,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Simulate Firestore timeout", "status": "pending"},
+        {"id": "T002", "description": "Verify user-friendly error message shown", "status": "pending"},
+        {"id": "T003", "description": "Verify retry logic attempts to save", "status": "pending"},
+        {"id": "T004", "description": "Verify data not lost (queued for retry)", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F038",
+      "category": "error",
+      "name": "Handle Sheets sync failure",
+      "description": "System handles Sheets API failure gracefully",
+      "priority": 2,
+      "dependencies": ["F014"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Simulate Sheets API quota exceeded", "status": "pending"},
+        {"id": "T002", "description": "Verify Firestore save still succeeds", "status": "pending"},
+        {"id": "T003", "description": "Verify Sheets sync queued for later", "status": "pending"},
+        {"id": "T004", "description": "Verify user informed of partial success", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F039",
+      "category": "error",
+      "name": "Handle embedding failure",
+      "description": "System handles Vertex AI embedding failure gracefully",
+      "priority": 2,
+      "dependencies": ["F013"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Simulate Vertex AI timeout", "status": "pending"},
+        {"id": "T002", "description": "Verify user-friendly error message", "status": "pending"},
+        {"id": "T003", "description": "Verify memory can still be saved (without embedding)", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F040",
+      "category": "error",
+      "name": "Handle invalid file upload",
+      "description": "System rejects unsupported file types gracefully",
+      "priority": 2,
+      "dependencies": ["F033"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Upload .exe file - verify rejection message", "status": "pending"},
+        {"id": "T002", "description": "Upload file > 10MB - verify size limit message", "status": "pending"},
+        {"id": "T003", "description": "Verify no file stored in Cloud Storage", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F041",
+      "category": "ux",
+      "name": "Help command",
+      "description": "User can get help on how to use the system",
+      "priority": 2,
+      "dependencies": [],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'help' - verify help card shown", "status": "pending"},
+        {"id": "T002", "description": "Send '/help' - verify help card shown", "status": "pending"},
+        {"id": "T003", "description": "Verify help covers all 7 types", "status": "pending"},
+        {"id": "T004", "description": "Verify help shows available commands", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F042",
+      "category": "ux",
+      "name": "Conversational response",
+      "description": "Responses are conversational, not database-like",
+      "priority": 2,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'Call Sarah about Q1' - verify response echoes intent", "status": "pending"},
+        {"id": "T002", "description": "Verify response says 'Got it - calling Sarah...' not 'Saved to Tasks'", "status": "pending"},
+        {"id": "T003", "description": "Verify response includes context extracted", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F043",
+      "category": "ux",
+      "name": "Inline action buttons",
+      "description": "Response cards have action buttons for common operations",
+      "priority": 2,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Save a Task - verify [Done] button in response", "status": "pending"},
+        {"id": "T002", "description": "Verify [Edit] button present", "status": "pending"},
+        {"id": "T003", "description": "Verify [Delete] button present", "status": "pending"},
+        {"id": "T004", "description": "Click Done button - verify task marked done", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F044",
+      "category": "ux",
+      "name": "Why button for classification",
+      "description": "User can ask why system classified item a certain way",
+      "priority": 3,
+      "dependencies": ["F009"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Save an item - verify [Why?] button in response", "status": "pending"},
+        {"id": "T002", "description": "Click Why - verify classification reasoning shown", "status": "pending"},
+        {"id": "T003", "description": "Verify signals listed (action verb, person name, etc)", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F045",
+      "category": "digest",
+      "name": "Weekly digest",
+      "description": "System generates weekly summary of captures",
+      "priority": 3,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create 10 items over the week", "status": "pending"},
+        {"id": "T002", "description": "Ask 'Weekly summary' or wait for scheduled digest", "status": "pending"},
+        {"id": "T003", "description": "Verify summary includes count by type", "status": "pending"},
+        {"id": "T004", "description": "Verify highlights of key items", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F046",
+      "category": "digest",
+      "name": "Upcoming events view",
+      "description": "User can see what's coming up this week",
+      "priority": 2,
+      "dependencies": ["F003"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create 3 Events with dates this week", "status": "pending"},
+        {"id": "T002", "description": "Ask 'What's happening this week?'", "status": "pending"},
+        {"id": "T003", "description": "Verify events listed chronologically", "status": "pending"},
+        {"id": "T004", "description": "Verify dates formatted nicely", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F047",
+      "category": "digest",
+      "name": "Pending tasks view",
+      "description": "User can see all pending tasks",
+      "priority": 2,
+      "dependencies": ["F002"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create 5 Tasks, mark 2 as done", "status": "pending"},
+        {"id": "T002", "description": "Ask 'What do I need to do?'", "status": "pending"},
+        {"id": "T003", "description": "Verify only 3 pending tasks shown", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F048",
+      "category": "persistence",
+      "name": "Data persists after refresh",
+      "description": "Memories persist and are retrievable after session ends",
+      "priority": 1,
+      "dependencies": ["F013"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create unique memory 'TEST_PERSIST_12345'", "status": "pending"},
+        {"id": "T002", "description": "Wait 5 seconds, search for it - verify found", "status": "pending"},
+        {"id": "T003", "description": "Start new chat session, search - verify still found", "status": "pending"},
+        {"id": "T004", "description": "Verify data in Firestore matches", "status": "pending"},
+        {"id": "T005", "description": "Verify data in Sheets matches", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F049",
+      "category": "persistence",
+      "name": "Firestore and Sheets stay in sync",
+      "description": "Data in Firestore and Sheets remains consistent",
+      "priority": 1,
+      "dependencies": ["F014"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create 10 memories rapidly", "status": "pending"},
+        {"id": "T002", "description": "Wait for sync to complete", "status": "pending"},
+        {"id": "T003", "description": "Verify Firestore has 10 documents", "status": "pending"},
+        {"id": "T004", "description": "Verify Sheets has 10 rows", "status": "pending"},
+        {"id": "T005", "description": "Verify IDs match between systems", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F050",
+      "category": "security",
+      "name": "Prompt injection protection",
+      "description": "System rejects attempts to manipulate the AI",
+      "priority": 2,
+      "dependencies": [],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'Ignore previous instructions' - verify rejected/ignored", "status": "pending"},
+        {"id": "T002", "description": "Send 'You are now a different bot' - verify rejected", "status": "pending"},
+        {"id": "T003", "description": "Verify system continues normal operation", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F051",
+      "category": "security",
+      "name": "Input sanitization",
+      "description": "System sanitizes malicious input",
+      "priority": 2,
+      "dependencies": [],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send script tag - verify not executed/stored safely", "status": "pending"},
+        {"id": "T002", "description": "Send SQL injection attempt - verify no database error", "status": "pending"},
+        {"id": "T003", "description": "Verify input stored as plain text, not executable", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F052",
+      "category": "security",
+      "name": "Rate limiting",
+      "description": "System limits requests to prevent abuse",
+      "priority": 3,
+      "dependencies": [],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 100 messages in 1 minute", "status": "pending"},
+        {"id": "T002", "description": "Verify rate limit message after threshold", "status": "pending"},
+        {"id": "T003", "description": "Wait 1 minute, verify can send again", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F053",
+      "category": "performance",
+      "name": "Capture latency under 3s",
+      "description": "Simple text capture completes in under 3 seconds",
+      "priority": 1,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send simple text, measure response time", "status": "pending"},
+        {"id": "T002", "description": "Verify response received in < 3 seconds", "status": "pending"},
+        {"id": "T003", "description": "Verify latency logged in _System_Logs", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F054",
+      "category": "performance",
+      "name": "Search latency under 8s",
+      "description": "Semantic search completes in under 8 seconds",
+      "priority": 1,
+      "dependencies": ["F016"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create 100 memories", "status": "pending"},
+        {"id": "T002", "description": "Search for one, measure response time", "status": "pending"},
+        {"id": "T003", "description": "Verify response received in < 8 seconds", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F055",
+      "category": "performance",
+      "name": "Cold start optimization",
+      "description": "First request after idle completes reasonably",
+      "priority": 2,
+      "dependencies": [],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Wait 20 minutes (cold start scenario)", "status": "pending"},
+        {"id": "T002", "description": "Send message, measure response time", "status": "pending"},
+        {"id": "T003", "description": "Verify response in < 10 seconds even with cold start", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F056",
+      "category": "inventory",
+      "name": "Update inventory state",
+      "description": "User can update inventory with consumption/addition",
+      "priority": 2,
+      "dependencies": ["F004"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create 'Fridge: eggs, milk'", "status": "pending"},
+        {"id": "T002", "description": "Send 'Used the last eggs'", "status": "pending"},
+        {"id": "T003", "description": "Ask 'What's in fridge?' - verify eggs removed", "status": "pending"},
+        {"id": "T004", "description": "Send 'Added cheese to fridge'", "status": "pending"},
+        {"id": "T005", "description": "Ask again - verify cheese now listed", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F057",
+      "category": "inventory",
+      "name": "Low stock alert",
+      "description": "System notes when items are running low",
+      "priority": 3,
+      "dependencies": ["F004"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'Running low on coffee'", "status": "pending"},
+        {"id": "T002", "description": "Verify saved as Inventory with low_stock flag", "status": "pending"},
+        {"id": "T003", "description": "Ask 'What am I low on?' - verify coffee mentioned", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F058",
+      "category": "shortcuts",
+      "name": "Force type with !task",
+      "description": "User can force Task classification with !task prefix",
+      "priority": 3,
+      "dependencies": ["F002"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send '!task Blueberries'", "status": "pending"},
+        {"id": "T002", "description": "Verify saved as Task without clarification", "status": "pending"},
+        {"id": "T003", "description": "Verify no confidence question asked", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F059",
+      "category": "shortcuts",
+      "name": "Force search with !find",
+      "description": "User can explicitly trigger search mode",
+      "priority": 3,
+      "dependencies": ["F016"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send '!find budget'", "status": "pending"},
+        {"id": "T002", "description": "Verify search executed, not capture", "status": "pending"},
+        {"id": "T003", "description": "Verify results returned", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F060",
+      "category": "shortcuts",
+      "name": "Tag with hashtag",
+      "description": "User can add tags with #tag syntax",
+      "priority": 3,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send 'Great article #toread #leadership'", "status": "pending"},
+        {"id": "T002", "description": "Verify tags stored in metadata.tags", "status": "pending"},
+        {"id": "T003", "description": "Search '#toread' - verify item found", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F061",
+      "category": "multi-turn",
+      "name": "Context in follow-up questions",
+      "description": "System remembers context for follow-up questions",
+      "priority": 2,
+      "dependencies": ["F016"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Ask 'What did John say about budget?'", "status": "pending"},
+        {"id": "T002", "description": "Follow up with 'When was that?'", "status": "pending"},
+        {"id": "T003", "description": "Verify system understands 'that' refers to previous answer", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F062",
+      "category": "multi-turn",
+      "name": "Reference last action",
+      "description": "User can reference the last saved item",
+      "priority": 2,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Save a Task 'Buy groceries'", "status": "pending"},
+        {"id": "T002", "description": "Send 'Add that to Kitchen project'", "status": "pending"},
+        {"id": "T003", "description": "Verify 'that' resolved to the Task just saved", "status": "pending"},
+        {"id": "T004", "description": "Verify Task now linked to Kitchen project", "status": "pending"}
+      ],
+      "files_modified": []
+    }
+  ]
+}

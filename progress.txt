@@ -1,0 +1,78 @@
+=== TDD Progress Report ===
+Project: Cortex (Second Brain)
+Last Updated: 2026-01-21
+
+## Session 1: Initialization (TDD Initializer)
+
+### Completed
+- Created features.json with 62 features (lean approach)
+- Set up init.sh for environment setup
+- Created project structure with src/ and tests/
+- Initialized git repository
+- Scaffolded failing tests for all feature categories
+
+### Features Created
+- Total: 62 features
+- Categories covered:
+  - Capture (text, image, PDF, voice): 4 features
+  - Classification (7 types + tiered confidence): 11 features
+  - Storage (Firestore, Sheets, logging): 3 features
+  - Retrieval (search, browse, inventory, memory lane): 5 features
+  - Edit/Delete (edit, delete, undo, mark done, reclassify): 5 features
+  - Entity Extraction (date, person, amount, recurring): 4 features
+  - Linking (project, idea promotion): 3 features
+  - Error Handling: 5 features
+  - UX (help, conversational, buttons, why): 4 features
+  - Digest (weekly, upcoming, pending): 3 features
+  - Persistence & Sync: 2 features
+  - Security (injection, sanitization, rate limit): 3 features
+  - Performance (capture, search, cold start): 3 features
+  - Inventory (update, low stock): 2 features
+  - Shortcuts (force type, search, tags): 3 features
+  - Multi-turn context: 2 features
+
+### Technology Stack
+- Runtime: Python 3.x on Cloud Run
+- Framework: Flask
+- AI: Vertex AI (Gemini 2.0 Flash + text-embedding-004)
+- Database: Firestore (vectors) + Google Sheets (visual index)
+- Storage: Cloud Storage (files)
+
+### Context for Next Agent
+- Start with feature F001: Text capture via chat
+- Run `./init.sh` to set up environment
+- Tests are in tests/ directory, run with `pytest tests/ -v`
+- All tests currently fail (by design) - implement to make them pass
+
+### 7-Type Taxonomy
+1. Task - Actions to complete
+2. Event - Time-bound dates/schedules
+3. Inventory - Current state of things
+4. Note - Quick captures, quotes
+5. Memory - Personal/family journaling
+6. Project - Ongoing efforts
+7. Idea - Quick ideas, brainstorms
+
+### Tiered Confidence Thresholds
+- 0.85+: Auto-classify, standard confirmation
+- 0.70-0.84: Auto-classify with uncertainty flag
+- 0.50-0.69: Soft suggestion with buttons
+- <0.50: Full clarification request
+
+## File Summary
+- app_spec.md: Original specification
+- features.json: 62 feature definitions with test cases
+- init.sh: Environment setup script
+- requirements.txt: Python dependencies
+- src/main.py: Flask app entry point
+- src/agent.py: Core agent logic (stubs)
+- src/firestore_client.py: Firestore operations (stubs)
+- src/sheets_sync.py: Sheets sync operations (stubs)
+- tests/: Test files with failing tests
+
+## Next Steps
+1. Implement F001 (text capture webhook)
+2. Implement F013 (Firestore save with embedding)
+3. Implement F014 (Sheets sync)
+4. Implement F002-F008 (classification for 7 types)
+5. Continue through remaining features by priority

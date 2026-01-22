@@ -1,0 +1,96 @@
+"""
+Pytest Configuration and Fixtures
+
+Provides shared fixtures for Cortex tests.
+"""
+
+import pytest
+from typing import Generator
+import os
+
+
+@pytest.fixture
+def test_memory_text() -> str:
+    """Sample memory text for testing."""
+    return "TEST_MEMORY_12345_VERIFY_ME"
+
+
+@pytest.fixture
+def sample_task_inputs() -> list[str]:
+    """Sample inputs that should be classified as Task."""
+    return [
+        "Buy milk",
+        "Call dentist tomorrow",
+        "Pay electric bill",
+        "Remind me to call Sarah",
+    ]
+
+
+@pytest.fixture
+def sample_event_inputs() -> list[str]:
+    """Sample inputs that should be classified as Event."""
+    return [
+        "Doctor appointment March 15",
+        "Mom's birthday next week",
+        "Team meeting at 3pm",
+    ]
+
+
+@pytest.fixture
+def sample_inventory_inputs() -> list[str]:
+    """Sample inputs that should be classified as Inventory."""
+    return [
+        "Fridge: eggs, milk, cheese",
+        "Pantry has rice, pasta, beans",
+        "Running low on coffee",
+    ]
+
+
+@pytest.fixture
+def sample_note_inputs() -> list[str]:
+    """Sample inputs that should be classified as Note."""
+    return [
+        "John said budget is approved",
+        "Password hint: favorite pet",
+        "Meeting takeaway: focus on Q2",
+    ]
+
+
+@pytest.fixture
+def sample_memory_inputs() -> list[str]:
+    """Sample inputs that should be classified as Memory."""
+    return [
+        "Emma took her first steps today!",
+        "Amazing sunset at the beach",
+        "Family dinner was wonderful",
+    ]
+
+
+@pytest.fixture
+def sample_project_inputs() -> list[str]:
+    """Sample inputs that should be classified as Project."""
+    return [
+        "Starting kitchen renovation project",
+        "New project: Learn Spanish",
+        "Q1 product launch planning",
+    ]
+
+
+@pytest.fixture
+def sample_idea_inputs() -> list[str]:
+    """Sample inputs that should be classified as Idea."""
+    return [
+        "What if we tried meal prepping?",
+        "App idea: grocery list tracker",
+        "Gift idea for mom: cooking class",
+    ]
+
+
+@pytest.fixture
+def ambiguous_inputs() -> list[str]:
+    """Sample inputs with low confidence scores."""
+    return [
+        "Blueberries",
+        "X",
+        "...",
+    ]
