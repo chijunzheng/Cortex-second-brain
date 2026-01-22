@@ -259,9 +259,9 @@ Last Updated: 2026-01-21
 - feat(multi-turn): implement F061-F062 conversation context
 
 ### Status
-- **Completed: 45/62 features**
-- **Tests passing: 286**
-- **Remaining failing: 21 (unimplemented features)**
+- **Completed: 48/62 features**
+- **Tests passing: 310**
+- **Remaining failing: 19 (unimplemented features)**
 
 ### Features Completed (All)
 | Feature | Name | Category |
@@ -282,13 +282,13 @@ Last Updated: 2026-01-21
 | F056-F057 | Inventory management | inventory |
 | F058-F060 | Shortcuts | shortcuts |
 | F061-F062 | Multi-turn context | multi-turn |
+| F024 | Undo with soft delete | edit |
+| F052 | Rate limiting | security |
 
-### Remaining Features (17 features)
-- **F024**: Undo (needs soft delete with 30s TTL)
+### Remaining Features (14 features)
 - **F033-F035**: Media capture (image, PDF, voice) - needs Cloud Storage
 - **F037-F040**: Error handling (failure simulation)
 - **F048-F049**: Persistence verification (needs real databases)
-- **F052**: Rate limiting
 - **F053-F055**: Performance testing
 
 ## Next Steps
