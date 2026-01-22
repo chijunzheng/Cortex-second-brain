@@ -1466,6 +1466,143 @@ def search(query: str, limit: int = 5) -> list[Memory]:
 
 
 # =============================================================================
+# UX Features (F041-F044)
+# =============================================================================
+# These functions provide user experience enhancements:
+# - Help command (F041)
+# - Why explanation (F044)
+
+
+def is_help_request(text: str) -> bool:
+    """
+    Check if the input is a help request.
+
+    Recognizes various help triggers: "help", "/help", "?", etc.
+
+    Args:
+        text: The user input text
+
+    Returns:
+        True if this is a help request, False otherwise
+    """
+    text_stripped = text.strip().lower()
+    help_triggers = {"help", "/help", "?", "/?"}
+    return text_stripped in help_triggers
+
+
+def generate_help_card() -> dict:
+    """
+    Generate a help card showing how to use Cortex.
+
+    Creates a Google Chat card that explains:
+    - The 7 memory types
+    - Available commands (!task, !find, etc.)
+    - Tips for effective usage
+
+    Returns:
+        Google Chat card JSON with help content
+
+    Examples:
+        >>> card = generate_help_card()
+        >>> "cards" in card
+        True
+    """
+    # Build help sections
+    types_section = """<b>Memory Types</b>
+• <b>Task</b> - Actions to complete (Buy milk, Call dentist)
+• <b>Event</b> - Time-bound dates (Meeting at 3pm, Birthday March 15)
+• <b>Inventory</b> - Current state (Fridge: eggs, milk)
+• <b>Note</b> - Quick captures (John said budget approved)
+• <b>Memory</b> - Personal moments (Emma took first steps!)
+• <b>Project</b> - Ongoing efforts (Kitchen renovation)
+• <b>Idea</b> - Brainstorms (What if we tried...?)"""
+
+    commands_section = """<b>Commands</b>
+• <b>!task</b> - Force type as Task
+• <b>!event</b> - Force type as Event
+• <b>!note</b> - Force type as Note
+• <b>!idea</b> - Force type as Idea
+• <b>!find</b> query - Search your memories
+• <b>#tag</b> - Add tags to organize"""
+
+    tips_section = """<b>Tips</b>
+• Just type naturally - I'll classify automatically
+• Use buttons to edit, delete, or mark tasks done
+• Click [Why?] to see my classification reasoning"""
+
+    card = {
+        "cards": [
+            {
+                "header": {
+                    "title": "Cortex Help",
+                    "subtitle": "Your Second Brain Assistant",
+                },
+                "sections": [
+                    {"widgets": [{"textParagraph": {"text": types_section}}]},
+                    {"widgets": [{"textParagraph": {"text": commands_section}}]},
+                    {"widgets": [{"textParagraph": {"text": tips_section}}]},
+                ],
+            }
+        ]
+    }
+
+    return card
+
+
+def generate_why_explanation(classification_result: "ClassificationResult") -> dict:
+    """
+    Generate an explanation of why a classification was made (F044).
+
+    Creates a response explaining the signals that led to the
+    classification decision, helping users understand the system.
+
+    Args:
+        classification_result: The result from classify()
+
+    Returns:
+        Google Chat card or text response with explanation
+    """
+    type_name = classification_result.memory_type.value
+    confidence = classification_result.confidence
+    reasoning = classification_result.reasoning
+
+    # Confidence level description
+    if confidence >= 0.85:
+        confidence_desc = "high confidence"
+    elif confidence >= 0.70:
+        confidence_desc = "moderate confidence"
+    elif confidence >= 0.50:
+        confidence_desc = "low confidence"
+    else:
+        confidence_desc = "very low confidence"
+
+    explanation_text = f"""<b>Classification: {type_name}</b>
+<b>Confidence:</b> {confidence:.0%} ({confidence_desc})
+
+<b>Reasoning:</b>
+{reasoning}
+
+<i>The system uses keywords, patterns, and context to classify your input.
+You can use !type commands to override the automatic classification.</i>"""
+
+    card = {
+        "cards": [
+            {
+                "header": {
+                    "title": "Why this classification?",
+                    "subtitle": f"Classified as {type_name}",
+                },
+                "sections": [
+                    {"widgets": [{"textParagraph": {"text": explanation_text}}]}
+                ],
+            }
+        ]
+    }
+
+    return card
+
+
+# =============================================================================
 # Linking Features (F030-F032)
 # =============================================================================
 # These functions handle memory relationships:
