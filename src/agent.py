@@ -1266,6 +1266,15 @@ def extract_entities(text: str) -> dict:
     if recurrence:
         entities["suggested_recurrence"] = recurrence
 
+    # Detect low stock (F057)
+    if detect_low_stock(text):
+        entities["low_stock"] = True
+
+    # Detect inventory updates (F056)
+    inventory_update = detect_inventory_update(text)
+    if inventory_update:
+        entities["inventory_update"] = inventory_update
+
     return entities
 
 
@@ -1463,6 +1472,105 @@ def search(query: str, limit: int = 5) -> list[Memory]:
     scored_memories.sort(key=lambda x: x[0], reverse=True)
 
     return [memory for _, memory in scored_memories[:limit]]
+
+
+# =============================================================================
+# Inventory Management (F056-F057)
+# =============================================================================
+# These functions handle inventory-specific features:
+# - Low stock detection (F057)
+# - Inventory update detection (F056)
+
+# Low stock patterns (F057)
+_LOW_STOCK_PATTERNS = [
+    r"\brunning\s+low\s+(?:on\s+)?",  # running low on X
+    r"\balmost\s+out\s+(?:of\s+)?",  # almost out of X
+    r"\bneed\s+(?:more|to\s+buy)\s+",  # need more X, need to buy X
+    r"\b(?:last|final)\s+",  # last X, final X
+    r"\bgetting\s+low\s+(?:on\s+)?",  # getting low on X
+    r"\brunning\s+out\s+(?:of\s+)?",  # running out of X
+    r"\bout\s+of\s+",  # out of X
+]
+
+# Inventory update patterns (F056)
+_INVENTORY_REMOVE_PATTERNS = [
+    (r"\bused\s+(?:the\s+)?(?:last\s+)?(.+)", "remove"),
+    (r"\bfinished\s+(?:the\s+)?(.+)", "remove"),
+    (r"\b(?:we(?:'re)?|i(?:'m)?)\s+out\s+of\s+(.+)", "remove"),
+    (r"\bate\s+(?:the\s+)?(?:last\s+)?(.+)", "remove"),
+    (r"\bdrank\s+(?:the\s+)?(?:last\s+)?(.+)", "remove"),
+]
+
+_INVENTORY_ADD_PATTERNS = [
+    (r"\badded\s+(.+?)(?:\s+to\s+.+)?$", "add"),
+    (r"\bbought\s+(?:more\s+)?(.+)", "add"),
+    (r"\bpicked\s+up\s+(.+)", "add"),
+    (r"\bgot\s+(?:more\s+)?(.+)", "add"),
+    (r"\brestocked\s+(?:on\s+)?(.+)", "add"),
+]
+
+
+def detect_low_stock(text: str) -> bool:
+    """
+    Detect if text indicates low stock (F057).
+
+    Identifies phrases that suggest running low on items:
+    - "Running low on X"
+    - "Almost out of X"
+    - "Need more X"
+    - "Last X"
+
+    Args:
+        text: The input text to analyze
+
+    Returns:
+        True if low stock pattern detected, False otherwise
+    """
+    text_lower = text.lower()
+
+    for pattern in _LOW_STOCK_PATTERNS:
+        if re.search(pattern, text_lower):
+            return True
+
+    return False
+
+
+def detect_inventory_update(text: str) -> dict | None:
+    """
+    Detect if text describes an inventory update (F056).
+
+    Identifies phrases that indicate inventory changes:
+    - Removal: "used the last X", "finished the X", "out of X"
+    - Addition: "added X to Y", "bought X", "got more X"
+
+    Args:
+        text: The input text to analyze
+
+    Returns:
+        Dictionary with 'action' ('add' or 'remove') and 'item',
+        or None if no inventory update detected
+    """
+    text_lower = text.lower()
+
+    # Check removal patterns first
+    for pattern, action in _INVENTORY_REMOVE_PATTERNS:
+        match = re.search(pattern, text_lower)
+        if match:
+            item = match.group(1).strip()
+            # Clean up common trailing words
+            item = re.sub(r"\s+(?:from|in|at)\s+.*$", "", item)
+            return {"action": action, "item": item}
+
+    # Check addition patterns
+    for pattern, action in _INVENTORY_ADD_PATTERNS:
+        match = re.search(pattern, text_lower)
+        if match:
+            item = match.group(1).strip()
+            # Clean up common trailing words
+            item = re.sub(r"\s+(?:to|in|at)\s+.*$", "", item)
+            return {"action": action, "item": item}
+
+    return None
 
 
 # =============================================================================
