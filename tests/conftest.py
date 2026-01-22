@@ -20,19 +20,21 @@ def cleanup_stores():
     """
     from src.firestore_client import clear_memory_store, clear_deleted_store
     from src.sheets_sync import clear_logs_store, clear_sheets_store
-    from src.agent import clear_conversation_context
+    from src.agent import clear_conversation_context, clear_rate_limiter
 
     clear_memory_store()
     clear_deleted_store()
     clear_sheets_store()
     clear_logs_store()
     clear_conversation_context()
+    clear_rate_limiter()
     yield
     clear_memory_store()
     clear_deleted_store()
     clear_sheets_store()
     clear_logs_store()
     clear_conversation_context()
+    clear_rate_limiter()
 
 
 @pytest.fixture

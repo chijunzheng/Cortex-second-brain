@@ -7,6 +7,7 @@ and orchestration of the Second Brain system.
 
 import html
 import re
+import time
 from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
@@ -1472,6 +1473,105 @@ def search(query: str, limit: int = 5) -> list[Memory]:
     scored_memories.sort(key=lambda x: x[0], reverse=True)
 
     return [memory for _, memory in scored_memories[:limit]]
+
+
+# =============================================================================
+# Rate Limiting (F052)
+# =============================================================================
+# Simple sliding window rate limiter to prevent abuse.
+# Tracks request timestamps per user and limits to RATE_LIMIT_REQUESTS
+# per RATE_LIMIT_WINDOW_SECONDS.
+
+# Rate limit configuration
+RATE_LIMIT_REQUESTS = 100  # Max requests per window
+RATE_LIMIT_WINDOW_SECONDS = 60  # Window size in seconds
+
+# Request timestamps per user (user_id -> list of timestamps)
+_rate_limiter: dict[str, list[float]] = {}
+
+
+class RateLimiter:
+    """Rate limiter class for managing request quotas."""
+
+    def __init__(self, requests: int = 100, window_seconds: int = 60):
+        self.requests = requests
+        self.window_seconds = window_seconds
+
+
+def clear_rate_limiter() -> None:
+    """Clear the rate limiter. Used for test isolation."""
+    global _rate_limiter
+    _rate_limiter = {}
+
+
+def _clean_old_requests(user_id: str) -> None:
+    """Remove expired request timestamps for a user."""
+    global _rate_limiter
+
+    if user_id not in _rate_limiter:
+        return
+
+    cutoff = time.time() - RATE_LIMIT_WINDOW_SECONDS
+    _rate_limiter[user_id] = [ts for ts in _rate_limiter[user_id] if ts > cutoff]
+
+
+def is_rate_limited(user_id: str) -> bool:
+    """
+    Check if a user has exceeded their rate limit.
+
+    Uses a sliding window algorithm - counts requests in the
+    last RATE_LIMIT_WINDOW_SECONDS seconds.
+
+    Args:
+        user_id: The user identifier
+
+    Returns:
+        True if rate limited, False if request is allowed
+    """
+    _clean_old_requests(user_id)
+
+    if user_id not in _rate_limiter:
+        return False
+
+    return len(_rate_limiter[user_id]) >= RATE_LIMIT_REQUESTS
+
+
+def record_request(user_id: str) -> None:
+    """
+    Record a request for rate limiting.
+
+    Should be called after checking is_rate_limited() and before
+    processing the request.
+
+    Args:
+        user_id: The user identifier
+    """
+    global _rate_limiter
+
+    _clean_old_requests(user_id)
+
+    if user_id not in _rate_limiter:
+        _rate_limiter[user_id] = []
+
+    _rate_limiter[user_id].append(time.time())
+
+
+def get_rate_limit_remaining(user_id: str) -> int:
+    """
+    Get the remaining requests in the current window.
+
+    Args:
+        user_id: The user identifier
+
+    Returns:
+        Number of requests remaining before rate limit
+    """
+    _clean_old_requests(user_id)
+
+    if user_id not in _rate_limiter:
+        return RATE_LIMIT_REQUESTS
+
+    return max(0, RATE_LIMIT_REQUESTS - len(_rate_limiter[user_id]))
 
 
 # =============================================================================
