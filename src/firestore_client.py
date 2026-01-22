@@ -8,6 +8,8 @@ For TDD testing, this module uses an in-memory store that can be
 swapped out for actual Firestore when GCP credentials are available.
 """
 
+from dataclasses import replace
+from datetime import datetime, timezone
 from typing import Optional
 
 from .agent import Memory, MemoryStatus, MemoryType
@@ -74,31 +76,58 @@ def update_memory(memory_id: str, updates: dict) -> bool:
     """
     Update a memory in Firestore.
 
+    For TDD testing, this updates the in-memory store.
+    In production, this will update the Firestore document.
+
+    Uses dataclasses.replace() to create an updated Memory object
+    since dataclasses are immutable by default pattern.
+
     Args:
         memory_id: The document ID
-        updates: Dictionary of fields to update
+        updates: Dictionary of fields to update (e.g., {"text": "new text", "status": MemoryStatus.DONE})
 
     Returns:
-        True if successful
+        True if memory was found and updated, False if not found
     """
-    # TODO: Implement Firestore update
-    # F021: Edit memory
-    raise NotImplementedError("Firestore update not yet implemented")
+    # Check if memory exists
+    memory = _memory_store.get(memory_id)
+    if memory is None:
+        return False
+
+    # Always set updated_at timestamp when updating
+    updates_with_timestamp = {
+        **updates,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    # Create new Memory with updates applied using dataclasses.replace()
+    updated_memory = replace(memory, **updates_with_timestamp)
+
+    # Store the updated memory
+    _memory_store[memory_id] = updated_memory
+    return True
 
 
 def delete_memory(memory_id: str) -> bool:
     """
     Delete a memory from Firestore.
 
+    For TDD testing, this removes from the in-memory store.
+    In production, this will delete the Firestore document.
+
     Args:
         memory_id: The document ID
 
     Returns:
-        True if successful
+        True if memory was found and deleted, False if not found
     """
-    # TODO: Implement Firestore delete
-    # F022: Delete memory
-    raise NotImplementedError("Firestore delete not yet implemented")
+    # Check if memory exists before attempting to delete
+    if memory_id not in _memory_store:
+        return False
+
+    # Remove the memory from the store
+    del _memory_store[memory_id]
+    return True
 
 
 def vector_search(query_embedding: list[float], limit: int = 5) -> list[Memory]:

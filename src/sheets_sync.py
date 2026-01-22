@@ -81,31 +81,51 @@ def update_master_index(memory_id: str, updates: dict) -> bool:
     """
     Update an existing row in Master_Index.
 
+    For TDD testing, this updates the in-memory sheets store.
+    In production, this will update the Google Sheet row.
+
     Args:
         memory_id: The ID to find
-        updates: Dictionary of column updates
+        updates: Dictionary of column updates (e.g., {"Preview": "new text...", "Type": "Task"})
 
     Returns:
-        True if successful
+        True if row was found and updated, False if not found
     """
-    # TODO: Implement Sheets update
-    # F021: Edit memory (sheets sync)
-    raise NotImplementedError("Sheets update not yet implemented")
+    # Find the row with matching ID
+    for row in _sheets_store:
+        if row.get("ID") == memory_id:
+            # Apply all updates to the row
+            for key, value in updates.items():
+                row[key] = value
+            return True
+
+    # Row not found
+    return False
 
 
 def delete_from_master_index(memory_id: str) -> bool:
     """
     Remove a row from Master_Index.
 
+    For TDD testing, this removes from the in-memory sheets store.
+    In production, this will delete the Google Sheet row.
+
     Args:
         memory_id: The ID to remove
 
     Returns:
-        True if successful
+        True if row was found and deleted, False if not found
     """
-    # TODO: Implement Sheets delete
-    # F022: Delete memory (sheets sync)
-    raise NotImplementedError("Sheets delete not yet implemented")
+    global _sheets_store
+
+    # Find and remove the row with matching ID
+    for i, row in enumerate(_sheets_store):
+        if row.get("ID") == memory_id:
+            _sheets_store.pop(i)
+            return True
+
+    # Row not found
+    return False
 
 
 def log_action(

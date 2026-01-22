@@ -23,7 +23,7 @@ class TestDataPersistence:
             status=MemoryStatus.PENDING,
             confidence=0.95,
             entities={},
-            created_at="2026-01-21T00:00:00Z"
+            created_at="2026-01-21T00:00:00Z",
         )
         memory_id = save_memory(memory)
         assert memory_id == "persist-test-12345"
@@ -55,7 +55,7 @@ class TestDataSync:
                 status=MemoryStatus.PENDING,
                 confidence=0.95,
                 entities={},
-                created_at="2026-01-21T00:00:00Z"
+                created_at="2026-01-21T00:00:00Z",
             )
             save_memory(memory)
             append_to_master_index(memory)

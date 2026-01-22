@@ -15,18 +15,14 @@ class TestEmptyInput:
     def test_empty_message_handled(self):
         """T001: Send empty message - verify helpful response"""
         with app.test_client() as client:
-            response = client.post("/chat", json={
-                "message": {"text": ""}
-            })
+            response = client.post("/chat", json={"message": {"text": ""}})
             # Should return helpful message, not error
             assert response.status_code in [200, 400]
 
     def test_whitespace_only_handled(self):
         """T002: Send whitespace only - verify helpful response"""
         with app.test_client() as client:
-            response = client.post("/chat", json={
-                "message": {"text": "   "}
-            })
+            response = client.post("/chat", json={"message": {"text": "   "}})
             assert response.status_code in [200, 400]
 
 

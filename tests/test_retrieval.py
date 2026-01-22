@@ -23,7 +23,7 @@ class TestSemanticSearch:
             status="Pending",
             confidence=0.95,
             entities={"person": "John", "amount": "$5k"},
-            created_at="2026-01-21T00:00:00Z"
+            created_at="2026-01-21T00:00:00Z",
         )
         save_memory(memory)
 
@@ -50,16 +50,28 @@ class TestBrowseByType:
     def test_show_all_tasks(self):
         """T002: Ask 'Show all Tasks' - verify only Tasks returned"""
         # Create mixed types
-        save_memory(Memory(
-            id="task-1", text="Buy milk", memory_type=MemoryType.TASK,
-            status="Pending", confidence=0.95, entities={},
-            created_at="2026-01-21T00:00:00Z"
-        ))
-        save_memory(Memory(
-            id="event-1", text="Meeting at 3pm", memory_type=MemoryType.EVENT,
-            status="Pending", confidence=0.95, entities={},
-            created_at="2026-01-21T00:00:00Z"
-        ))
+        save_memory(
+            Memory(
+                id="task-1",
+                text="Buy milk",
+                memory_type=MemoryType.TASK,
+                status="Pending",
+                confidence=0.95,
+                entities={},
+                created_at="2026-01-21T00:00:00Z",
+            )
+        )
+        save_memory(
+            Memory(
+                id="event-1",
+                text="Meeting at 3pm",
+                memory_type=MemoryType.EVENT,
+                status="Pending",
+                confidence=0.95,
+                entities={},
+                created_at="2026-01-21T00:00:00Z",
+            )
+        )
 
         results = list_by_type(MemoryType.TASK)
         assert all(r.memory_type == MemoryType.TASK for r in results)
@@ -76,12 +88,17 @@ class TestInventoryQuery:
     def test_whats_in_fridge(self):
         """T002: Ask 'What's in my fridge?' - verify contents returned"""
         # Create inventory
-        save_memory(Memory(
-            id="inv-1", text="Fridge: eggs, milk", memory_type=MemoryType.INVENTORY,
-            status="Pending", confidence=0.95,
-            entities={"location": "fridge", "items": ["eggs", "milk"]},
-            created_at="2026-01-21T00:00:00Z"
-        ))
+        save_memory(
+            Memory(
+                id="inv-1",
+                text="Fridge: eggs, milk",
+                memory_type=MemoryType.INVENTORY,
+                status="Pending",
+                confidence=0.95,
+                entities={"location": "fridge", "items": ["eggs", "milk"]},
+                created_at="2026-01-21T00:00:00Z",
+            )
+        )
 
         results = search("What's in my fridge?")
         assert len(results) > 0
@@ -104,11 +121,17 @@ class TestProjectStatus:
     def test_project_progress_summary(self):
         """T003: Ask 'How is Kitchen Reno going?' - verify summary with task count"""
         # Create project and linked tasks
-        save_memory(Memory(
-            id="proj-1", text="Kitchen Reno", memory_type=MemoryType.PROJECT,
-            status="Active", confidence=0.95, entities={},
-            created_at="2026-01-21T00:00:00Z"
-        ))
+        save_memory(
+            Memory(
+                id="proj-1",
+                text="Kitchen Reno",
+                memory_type=MemoryType.PROJECT,
+                status="Active",
+                confidence=0.95,
+                entities={},
+                created_at="2026-01-21T00:00:00Z",
+            )
+        )
 
         results = search("How is Kitchen Reno going?")
         assert len(results) > 0

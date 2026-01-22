@@ -16,9 +16,7 @@ class TestTextCapture:
     def test_send_text_message_to_webhook(self):
         """T001: Send text message to chat webhook"""
         with app.test_client() as client:
-            response = client.post("/chat", json={
-                "message": {"text": "Buy groceries"}
-            })
+            response = client.post("/chat", json={"message": {"text": "Buy groceries"}})
             # Will fail until implemented
             assert response.status_code == 200
 
@@ -33,7 +31,7 @@ class TestTextCapture:
             status="Pending",
             confidence=0.95,
             entities={},
-            created_at="2026-01-21T00:00:00Z"
+            created_at="2026-01-21T00:00:00Z",
         )
 
         # Will fail until implemented
@@ -55,7 +53,7 @@ class TestTextCapture:
             status="Pending",
             confidence=0.95,
             entities={},
-            created_at="2026-01-21T00:00:00Z"
+            created_at="2026-01-21T00:00:00Z",
         )
 
         # Will fail until implemented
@@ -73,7 +71,7 @@ class TestTextCapture:
             status="Pending",
             confidence=0.95,
             entities={},
-            created_at="2026-01-21T00:00:00Z"
+            created_at="2026-01-21T00:00:00Z",
         )
 
         # Will fail until implemented

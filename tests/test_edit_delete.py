@@ -24,7 +24,7 @@ class TestEditMemory:
             status=MemoryStatus.PENDING,
             confidence=0.95,
             entities={},
-            created_at="2026-01-21T00:00:00Z"
+            created_at="2026-01-21T00:00:00Z",
         )
         save_memory(memory)
 
@@ -37,11 +37,46 @@ class TestEditMemory:
 
     def test_edit_updates_sheets(self):
         """T004: Verify Sheets row updated"""
+        from src.sheets_sync import append_to_master_index, get_sheets_store
+
+        # Create memory and add to sheets
+        memory = Memory(
+            id="edit-test-1",
+            text="Buy mlk",
+            memory_type=MemoryType.TASK,
+            status=MemoryStatus.PENDING,
+            confidence=0.95,
+            entities={},
+            created_at="2026-01-21T00:00:00Z",
+        )
+        append_to_master_index(memory)
+
+        # Update the sheets row
         result = update_master_index("edit-test-1", {"Preview": "Buy milk..."})
         assert result is True
 
+        # Verify the update was applied
+        sheets = get_sheets_store()
+        assert sheets[0]["Preview"] == "Buy milk..."
+
     def test_edit_updates_timestamp(self):
         """T005: Verify updated_at timestamp changed"""
+        # Create and save memory
+        memory = Memory(
+            id="edit-test-1",
+            text="Buy mlk",
+            memory_type=MemoryType.TASK,
+            status=MemoryStatus.PENDING,
+            confidence=0.95,
+            entities={},
+            created_at="2026-01-21T00:00:00Z",
+        )
+        save_memory(memory)
+
+        # Edit it to trigger timestamp update
+        update_memory("edit-test-1", {"text": "Buy milk"})
+
+        # Verify timestamp was set
         updated = get_memory("edit-test-1")
         assert updated.updated_at is not None
 
@@ -59,7 +94,7 @@ class TestDeleteMemory:
             status=MemoryStatus.PENDING,
             confidence=0.95,
             entities={},
-            created_at="2026-01-21T00:00:00Z"
+            created_at="2026-01-21T00:00:00Z",
         )
         save_memory(memory)
 
@@ -72,8 +107,31 @@ class TestDeleteMemory:
 
     def test_delete_removes_from_sheets(self):
         """T004: Verify Sheets row removed"""
+        from src.sheets_sync import append_to_master_index, get_sheets_store
+
+        # Create memory and add to sheets
+        memory = Memory(
+            id="delete-test-1",
+            text="Test delete",
+            memory_type=MemoryType.TASK,
+            status=MemoryStatus.PENDING,
+            confidence=0.95,
+            entities={},
+            created_at="2026-01-21T00:00:00Z",
+        )
+        append_to_master_index(memory)
+
+        # Verify row exists
+        sheets = get_sheets_store()
+        assert len(sheets) == 1
+
+        # Delete it
         result = delete_from_master_index("delete-test-1")
         assert result is True
+
+        # Verify row is gone
+        sheets = get_sheets_store()
+        assert len(sheets) == 0
 
 
 class TestMarkAsDone:
@@ -89,7 +147,7 @@ class TestMarkAsDone:
             status=MemoryStatus.PENDING,
             confidence=0.95,
             entities={},
-            created_at="2026-01-21T00:00:00Z"
+            created_at="2026-01-21T00:00:00Z",
         )
         save_memory(memory)
 
@@ -127,7 +185,7 @@ class TestChangeType:
             status=MemoryStatus.PENDING,
             confidence=0.95,
             entities={},
-            created_at="2026-01-21T00:00:00Z"
+            created_at="2026-01-21T00:00:00Z",
         )
         save_memory(memory)
 
@@ -140,5 +198,28 @@ class TestChangeType:
 
     def test_reclassify_updates_sheets(self):
         """T004: Verify Type column updated in Sheets"""
+        from src.sheets_sync import append_to_master_index, get_sheets_store
+
+        # Create memory as Note and add to sheets
+        memory = Memory(
+            id="reclassify-test-1",
+            text="Something",
+            memory_type=MemoryType.NOTE,
+            status=MemoryStatus.PENDING,
+            confidence=0.95,
+            entities={},
+            created_at="2026-01-21T00:00:00Z",
+        )
+        append_to_master_index(memory)
+
+        # Verify initial type
+        sheets = get_sheets_store()
+        assert sheets[0]["Type"] == "Note"
+
+        # Update to Task type
         result = update_master_index("reclassify-test-1", {"Type": "Task"})
         assert result is True
+
+        # Verify the update was applied
+        sheets = get_sheets_store()
+        assert sheets[0]["Type"] == "Task"

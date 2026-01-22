@@ -69,20 +69,24 @@ class TestImports:
     def test_import_main(self):
         """Can import src.main"""
         from src import main
-        assert hasattr(main, 'app')
+
+        assert hasattr(main, "app")
 
     def test_import_agent(self):
         """Can import src.agent"""
         from src import agent
-        assert hasattr(agent, 'MemoryType')
-        assert hasattr(agent, 'classify')
+
+        assert hasattr(agent, "MemoryType")
+        assert hasattr(agent, "classify")
 
     def test_import_firestore(self):
         """Can import src.firestore_client"""
         from src import firestore_client
-        assert hasattr(firestore_client, 'save_memory')
+
+        assert hasattr(firestore_client, "save_memory")
 
     def test_import_sheets(self):
         """Can import src.sheets_sync"""
         from src import sheets_sync
-        assert hasattr(sheets_sync, 'append_to_master_index')
+
+        assert hasattr(sheets_sync, "append_to_master_index")
