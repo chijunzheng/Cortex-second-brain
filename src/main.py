@@ -216,6 +216,132 @@ def chat_webhook():
     return jsonify(response), 200
 
 
+# =============================================================================
+# Telegram Webhook Endpoint
+# =============================================================================
+
+
+@app.route("/telegram", methods=["POST"])
+def telegram_webhook():
+    """
+    Telegram webhook endpoint.
+
+    Receives messages from Telegram and processes them through
+    the Cortex agent for capture, classification, and retrieval.
+    """
+    from .telegram_bot import format_card_as_telegram, send_message
+
+    # F015: Record start time for latency tracking
+    start_time = time.time()
+
+    # Parse the incoming Telegram update
+    data = request.get_json()
+
+    if not data or "message" not in data:
+        return jsonify({"ok": True}), 200
+
+    message = data.get("message", {})
+    chat_id = message.get("chat", {}).get("id")
+    text = message.get("text", "").strip()
+
+    if not text or not chat_id:
+        return jsonify({"ok": True}), 200
+
+    # C001 Fix: Validate input length
+    if len(text) > MAX_TEXT_LENGTH:
+        send_message(chat_id, f"Message too long. Please keep it under {MAX_TEXT_LENGTH} characters.")
+        return jsonify({"ok": True}), 200
+
+    # Sanitize input
+    text = sanitize_input(text)
+
+    # Check for injection attempts
+    is_injection_attempt = detect_injection_attempt(text)
+
+    # Check for !find search command
+    text_lower = text.lower()
+    if text_lower.startswith("!find ") or text_lower == "!find":
+        query = text[5:].strip() if len(text) > 5 else ""
+        if not query:
+            send_message(chat_id, "Please provide a search query after !find")
+            return jsonify({"ok": True}), 200
+
+        results = search(query)
+        from .telegram_bot import format_search_results_telegram
+        response_text = format_search_results_telegram(results)
+        send_message(chat_id, response_text)
+
+        latency_ms = int((time.time() - start_time) * 1000)
+        log_action(text, "Search executed", 1.0, latency_ms)
+        return jsonify({"ok": True}), 200
+
+    # Extract hashtags
+    tags = extract_hashtags(text)
+
+    # Check for force type commands
+    forced_type_result = parse_force_type_command(text)
+
+    if forced_type_result:
+        forced_type, remaining_text = forced_type_result
+        memory_type = forced_type
+        confidence = 1.0
+        text_for_memory = remaining_text
+        from .agent import extract_entities
+        entities = extract_entities(remaining_text)
+        reasoning = f"Forced type via !{forced_type.value.lower()} command"
+    else:
+        classification = classify(text)
+        memory_type = classification.memory_type
+        confidence = classification.confidence
+        entities = classification.entities
+        reasoning = classification.reasoning
+        text_for_memory = strip_hashtags(text) if tags else text
+
+    if tags:
+        entities["tags"] = tags
+
+    if is_injection_attempt:
+        entities["flags"] = entities.get("flags", []) + ["potential_injection"]
+
+    memory_id = generate_memory_id()
+    created_at = datetime.now(timezone.utc).isoformat()
+
+    memory = Memory(
+        id=memory_id,
+        text=text_for_memory,
+        memory_type=memory_type,
+        status=MemoryStatus.PENDING,
+        confidence=confidence,
+        entities=entities,
+        created_at=created_at,
+    )
+
+    # Save to Firestore
+    try:
+        save_memory(memory)
+    except Exception as e:
+        send_message(chat_id, f"❌ Error saving memory: {str(e)[:100]}")
+        return jsonify({"ok": True}), 200
+
+    # Sync to Google Sheets (ignore errors)
+    try:
+        append_to_master_index(memory)
+    except Exception:
+        pass  # Sheets sync is optional
+
+    # Generate response and send to Telegram
+    response = generate_response(memory, "saved")
+    telegram_text = format_card_as_telegram(response)
+    send_message(chat_id, telegram_text)
+
+    # Log the action
+    latency_ms = int((time.time() - start_time) * 1000)
+    action = f"Saved to {memory.memory_type.value}s"
+    log_action(text, action, memory.confidence, latency_ms)
+
+    return jsonify({"ok": True}), 200
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     debug = os.environ.get("FLASK_DEBUG", "false").lower() == "true"
