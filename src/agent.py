@@ -506,27 +506,418 @@ def _rule_based_classify(text: str) -> ClassificationResult:
         f"Classified as {memory_type.value}. Signals: {'; '.join(matched_signals)}"
     )
 
+    # Extract entities from the text (F026-F028)
+    entities = extract_entities(text)
+
     return ClassificationResult(
         memory_type=memory_type,
         confidence=final_confidence,
-        entities={},  # Entity extraction will be implemented in F026-F028
+        entities=entities,
         reasoning=reasoning,
     )
 
 
-def extract_entities(text: str) -> dict:
+# =============================================================================
+# Entity Extraction Engine (F026-F028)
+# =============================================================================
+# Extracts structured entities from natural language input including:
+# - Dates (F026): "tomorrow", "next Tuesday", "March 15", "at 3pm"
+# - People (F027): "John said...", "Meeting with Sarah and Mike"
+# - Amounts (F028): "$5000", "$5k", "50%", "5 dollars"
+
+
+# Date patterns for extraction (F026)
+# These patterns capture various natural language date expressions
+_DATE_PATTERNS = [
+    # Relative dates
+    (r"\b(tomorrow|today|tonight)\b", "relative"),
+    # Next + time unit or day
+    (
+        r"\b(next\s+(?:week|month|year|monday|tuesday|wednesday|thursday|friday|saturday|sunday))\b",
+        "relative",
+    ),
+    # This + time period
+    (r"\b(this\s+(?:weekend|morning|afternoon|evening|week|month))\b", "relative"),
+    # Month + day (e.g., "March 15", "Jan 21")
+    (
+        r"\b((?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+\d{1,2}(?:st|nd|rd|th)?)\b",
+        "absolute",
+    ),
+    # Time expressions (e.g., "at 3pm", "at 10:30am", "3pm")
+    (r"\b((?:at\s+)?\d{1,2}(?::\d{2})?\s*(?:am|pm))\b", "time"),
+    # Numeric date formats (e.g., "1/15", "1/15/2024", "01-15-2024")
+    (r"\b(\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)\b", "numeric"),
+]
+
+# Keywords that often precede or follow person names
+_PERSON_TRIGGERS = frozenset(
+    [
+        # Prepositions before names
+        "with",
+        "from",
+        "to",
+        # Communication verbs (after names: "John said...")
+        "said",
+        "told",
+        "asked",
+        "mentioned",
+        "suggested",
+        "agreed",
+        "confirmed",
+        "approved",
+        "requested",
+        "noted",
+        # Meeting/call contexts
+        "meeting",
+        "call",
+        "called",
+        "email",
+        "emailed",
+        "text",
+        "texted",
+        "message",
+        "messaged",
+        "contact",
+        "contacted",
+        "spoke",
+        "talked",
+        "speaking",
+        "talking",
+        # Connectors
+        "and",  # For "Sarah and Mike"
+    ]
+)
+
+# Common words that should NOT be treated as person names even when capitalized
+# These are typically sentence starters or common nouns
+_NON_PERSON_WORDS = frozenset(
+    [
+        # Common sentence starters
+        "the",
+        "a",
+        "an",
+        "this",
+        "that",
+        "these",
+        "those",
+        "my",
+        "your",
+        "his",
+        "her",
+        "its",
+        "our",
+        "their",
+        "what",
+        "which",
+        "who",
+        "whom",
+        "whose",
+        "where",
+        "when",
+        "why",
+        "how",
+        "if",
+        "then",
+        "else",
+        "also",
+        "just",
+        "only",
+        # Common nouns that might be capitalized
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+        "today",
+        "tomorrow",
+        "yesterday",
+        # Common words in task/event context
+        "task",
+        "event",
+        "meeting",
+        "call",
+        "doctor",
+        "dentist",
+        "appointment",
+        "project",
+        "idea",
+        "note",
+        "memory",
+        "fridge",
+        "pantry",
+        "garage",
+        "kitchen",
+        "budget",
+        "team",
+        "q1",
+        "q2",
+        "q3",
+        "q4",
+        # Action verbs (imperatives that start sentences)
+        "buy",
+        "call",
+        "pay",
+        "remind",
+        "schedule",
+        "send",
+        "submit",
+        "finish",
+        "complete",
+        "book",
+        "order",
+        "pick",
+        "get",
+        "make",
+        "do",
+        "email",
+        "text",
+        "contact",
+        "return",
+        "fix",
+        "clean",
+        "starting",
+        "running",
+        "amazing",
+        "app",
+        "gift",
+        "password",
+        # Other common words
+        "new",
+        "next",
+        "last",
+        "first",
+        "done",
+        "pending",
+        "urgent",
+    ]
+)
+
+# Amount patterns for extraction (F028)
+_AMOUNT_PATTERNS = [
+    # Dollar amounts with optional k/m suffix (e.g., "$5000", "$5k", "$5.5M")
+    (r"\$[\d,]+(?:\.\d{1,2})?[kKmMbB]?", "currency"),
+    # Dollar amounts written out (e.g., "5 dollars", "50 bucks")
+    (r"\d+(?:\.\d{1,2})?\s*(?:dollars?|bucks?)", "currency"),
+    # Percentages (e.g., "50%", "3.5%")
+    (r"\d+(?:\.\d+)?%", "percentage"),
+    # Fractions as words (e.g., "half", "quarter", "third")
+    (r"\b(half|quarter|third|fourth|fifth)\b", "fraction"),
+]
+
+
+def _extract_dates(text: str) -> list[str]:
     """
-    Extract entities from text: dates, people, amounts, locations.
+    Extract date expressions from text.
+
+    Finds various date formats including:
+    - Relative: "tomorrow", "next week", "this weekend"
+    - Absolute: "March 15", "Jan 21"
+    - Times: "at 3pm", "10:30am"
+    - Numeric: "1/15", "01-15-2024"
 
     Args:
         text: The input text to analyze
 
     Returns:
-        Dictionary of extracted entities
+        List of extracted date strings, ordered by appearance
     """
-    # TODO: Implement entity extraction
-    # F026-F028: Date, person, amount extraction
-    raise NotImplementedError("Entity extraction not yet implemented")
+    import re
+
+    dates = []
+    text_lower = text.lower()
+
+    for pattern, _ in _DATE_PATTERNS:
+        matches = re.findall(pattern, text_lower, re.IGNORECASE)
+        for match in matches:
+            # Normalize the match (strip extra whitespace)
+            normalized = " ".join(match.split())
+            if normalized and normalized not in dates:
+                dates.append(normalized)
+
+    return dates
+
+
+def _extract_people(text: str) -> list[str]:
+    """
+    Extract person names from text.
+
+    Uses heuristics to identify names:
+    1. Capitalized words at the start followed by trigger keywords ("John said...")
+    2. Capitalized words following trigger keywords ("with John", "from Sarah")
+    3. Consecutive capitalized words (first and last names)
+    4. Filters out common non-name words
+
+    Args:
+        text: The input text to analyze
+
+    Returns:
+        List of extracted person names
+    """
+    import re
+
+    people = []
+    words = text.split()
+
+    # Pattern for capitalized words that could be names
+    # Names typically start with uppercase and contain only letters
+    name_pattern = re.compile(r"^[A-Z][a-z]+$")
+
+    # Check for pattern: "Name said/told/asked..." at the start
+    # e.g., "John said budget approved" -> extract "John"
+    if len(words) >= 2:
+        first_word = words[0]
+        second_word = words[1].lower().rstrip(".,!?")
+        clean_first = re.sub(r"[^\w]", "", first_word)
+
+        # If first word looks like a name and second word is a trigger
+        if (
+            name_pattern.match(clean_first)
+            and clean_first.lower() not in _NON_PERSON_WORDS
+            and second_word in _PERSON_TRIGGERS
+        ):
+            if clean_first not in people:
+                people.append(clean_first)
+
+    i = 0
+    while i < len(words):
+        word = words[i]
+
+        # Clean the word of trailing punctuation for matching
+        clean_word = re.sub(r"[^\w]", "", word)
+
+        # Check if this word is a trigger keyword
+        is_trigger = clean_word.lower() in _PERSON_TRIGGERS
+
+        # Check if the next word(s) could be a name
+        if is_trigger and i + 1 < len(words):
+            # Look for name(s) after the trigger
+            j = i + 1
+            potential_names = []
+
+            while j < len(words):
+                next_word = words[j]
+                clean_next = re.sub(r"[^\w]", "", next_word)
+
+                # Check if this looks like a name
+                if (
+                    name_pattern.match(clean_next)
+                    and clean_next.lower() not in _NON_PERSON_WORDS
+                ):
+                    potential_names.append(clean_next)
+                    j += 1
+
+                    # Check for "and" connector between names
+                    if j < len(words) and words[j].lower() == "and":
+                        j += 1  # Skip "and" and continue looking
+                        continue
+                else:
+                    break
+
+            # Add found names
+            for name in potential_names:
+                if name not in people:
+                    people.append(name)
+
+            i = j
+            continue
+
+        # Also check for standalone capitalized words that aren't at sentence start
+        # and aren't common non-name words
+        if i > 0 and name_pattern.match(clean_word):
+            prev_word = words[i - 1]
+            # Check if previous word ends a sentence
+            prev_ends_sentence = prev_word.endswith((".", "!", "?"))
+
+            if not prev_ends_sentence and clean_word.lower() not in _NON_PERSON_WORDS:
+                if clean_word not in people:
+                    people.append(clean_word)
+
+        i += 1
+
+    return people
+
+
+def _extract_amounts(text: str) -> list[str]:
+    """
+    Extract monetary amounts and percentages from text.
+
+    Finds various amount formats including:
+    - Currency: "$5000", "$5k", "5 dollars"
+    - Percentages: "50%", "3.5%"
+    - Fractions: "half", "quarter"
+
+    Args:
+        text: The input text to analyze
+
+    Returns:
+        List of extracted amount strings
+    """
+    import re
+
+    amounts = []
+
+    for pattern, _ in _AMOUNT_PATTERNS:
+        matches = re.findall(pattern, text, re.IGNORECASE)
+        for match in matches:
+            # Normalize the match and strip trailing punctuation
+            normalized = match.strip().rstrip(".,;:!?")
+            if normalized and normalized not in amounts:
+                amounts.append(normalized)
+
+    return amounts
+
+
+def extract_entities(text: str) -> dict:
+    """
+    Extract entities from text: dates, people, amounts.
+
+    Combines the extraction of multiple entity types into a single
+    structured result that can be used for classification metadata.
+
+    Args:
+        text: The input text to analyze
+
+    Returns:
+        Dictionary of extracted entities with keys:
+        - dates: List of date expressions found
+        - due_date: First date found (primary date for scheduling)
+        - people: List of person names found
+        - amounts: List of monetary amounts/percentages found
+    """
+    entities: dict[str, str | list[str]] = {}
+
+    # Extract dates (F026)
+    dates = _extract_dates(text)
+    if dates:
+        entities["dates"] = dates
+        # Use the first date as the primary due_date
+        entities["due_date"] = dates[0]
+
+    # Extract people (F027)
+    people = _extract_people(text)
+    if people:
+        entities["people"] = people
+
+    # Extract amounts (F028)
+    amounts = _extract_amounts(text)
+    if amounts:
+        entities["amounts"] = amounts
+
+    return entities
 
 
 def generate_response(memory: Memory, action: str) -> dict:
