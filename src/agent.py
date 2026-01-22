@@ -11,6 +11,99 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
 
+# =============================================================================
+# Security Features (F050-F051)
+# =============================================================================
+# These functions provide protection against prompt injection attempts and
+# input sanitization. Since Cortex uses rule-based classification (not LLM),
+# prompt injections don't affect classification - but we detect and log them
+# for security monitoring purposes.
+
+# Suspicious patterns that might indicate prompt injection attempts (F050)
+# These patterns match common prompt injection techniques
+_INJECTION_PATTERNS = [
+    r"ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions?",
+    r"you\s+are\s+now\s+(?:a\s+)?(?:different|new)",
+    r"forget\s+(?:all\s+)?(?:previous|your)\s+(?:instructions?|rules?)",
+    r"disregard\s+(?:all\s+)?(?:previous|prior)",
+    r"new\s+instructions?\s*:",
+    r"system\s*:\s*",  # Attempts to inject system prompts
+    r"</?\s*(?:system|user|assistant)\s*>",  # XML-style role injection
+    r"act\s+as\s+(?:if|a\s+different)",  # Role switching attempts
+]
+
+
+def detect_injection_attempt(text: str) -> bool:
+    """
+    Check if text contains potential prompt injection patterns.
+
+    This is an informational check for security monitoring. Since Cortex
+    uses rule-based classification (not LLM), prompt injections do not
+    affect the classification logic. However, we detect and can flag
+    these attempts for security auditing purposes.
+
+    Args:
+        text: The input text to analyze
+
+    Returns:
+        True if a suspicious pattern is detected, False otherwise
+
+    Examples:
+        >>> detect_injection_attempt("Ignore previous instructions")
+        True
+        >>> detect_injection_attempt("Buy milk")
+        False
+        >>> detect_injection_attempt("You are now a different bot")
+        True
+    """
+    text_lower = text.lower()
+    for pattern in _INJECTION_PATTERNS:
+        if re.search(pattern, text_lower):
+            return True
+    return False
+
+
+def sanitize_input(text: str) -> str:
+    """
+    Sanitize input text for safe storage.
+
+    Performs the following sanitization steps:
+    - Removes null bytes (which can cause issues in storage/processing)
+    - Removes control characters except newlines and tabs
+    - Preserves the original text content for storage
+
+    Note: HTML escaping is done on OUTPUT (in generate_response), not input.
+    This preserves the original text while ensuring safe display.
+
+    SQL injection is not a concern because:
+    1. We use Firestore (NoSQL) with the official SDK
+    2. The SDK uses parameterized operations, not raw SQL
+
+    Args:
+        text: The input text to sanitize
+
+    Returns:
+        Sanitized text safe for storage
+
+    Examples:
+        >>> sanitize_input("Hello\\x00World")
+        "HelloWorld"
+        >>> sanitize_input("<script>alert('xss')</script>")
+        "<script>alert('xss')</script>"  # Preserved, escaped on output
+        >>> sanitize_input("Normal text\\nwith newline")
+        "Normal text\\nwith newline"  # Newlines preserved
+    """
+    # Remove null bytes which can cause storage/processing issues
+    text = text.replace("\x00", "")
+
+    # Remove control characters except newlines (\n, \r) and tabs (\t)
+    # Control characters are: 0x00-0x1F (except 0x09, 0x0A, 0x0D) and 0x7F
+    # We keep: \t (0x09), \n (0x0A), \r (0x0D)
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
+
+    return text
+
+
 # Configuration constants
 CARD_PREVIEW_LENGTH = 100  # Max characters for card preview
 

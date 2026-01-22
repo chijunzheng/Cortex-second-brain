@@ -16,10 +16,12 @@ from .agent import (
     Memory,
     MemoryStatus,
     classify,
+    detect_injection_attempt,
     extract_hashtags,
     format_search_results,
     generate_response,
     parse_force_type_command,
+    sanitize_input,
     search,
     strip_hashtags,
 )
@@ -94,6 +96,24 @@ def chat_webhook():
         )
 
     # =========================================================================
+    # F051: Sanitize input for safe storage
+    # =========================================================================
+    # Remove null bytes and control characters before any processing
+    text = sanitize_input(text)
+
+    # =========================================================================
+    # F050: Detect prompt injection attempts (informational)
+    # =========================================================================
+    # Since we use rule-based classification (not LLM), injections don't
+    # affect system behavior. We detect them for security monitoring only.
+    # The system continues normal operation - input is saved normally but
+    # could be flagged in metadata for review.
+    is_injection_attempt = detect_injection_attempt(text)
+    # Note: is_injection_attempt can be used for logging or flagging in metadata
+    # Currently we continue normal processing as the rule-based classifier
+    # is immune to prompt injection manipulation
+
+    # =========================================================================
     # F059: Check for !find search command
     # =========================================================================
     # If text starts with "!find", execute search and return results without saving
@@ -151,6 +171,10 @@ def chat_webhook():
     # Add extracted tags to entities (F060)
     if tags:
         entities["tags"] = tags
+
+    # F050: Flag injection attempts in metadata for security review
+    if is_injection_attempt:
+        entities["flags"] = entities.get("flags", []) + ["potential_injection"]
 
     # Generate a unique ID for this memory
     memory_id = generate_memory_id()
