@@ -5,13 +5,18 @@ The core AI agent that handles classification, entity extraction,
 and orchestration of the Second Brain system.
 """
 
+import html
 from dataclasses import dataclass
 from enum import Enum
 from typing import Optional
 
+# Configuration constants
+CARD_PREVIEW_LENGTH = 100  # Max characters for card preview
+
 
 class MemoryType(Enum):
     """The 7 types of memories in Cortex."""
+
     TASK = "Task"
     EVENT = "Event"
     INVENTORY = "Inventory"
@@ -23,6 +28,7 @@ class MemoryType(Enum):
 
 class MemoryStatus(Enum):
     """Status of a memory item."""
+
     PENDING = "Pending"
     DONE = "Done"
     ARCHIVED = "Archived"
@@ -33,6 +39,7 @@ class MemoryStatus(Enum):
 @dataclass
 class ClassificationResult:
     """Result of AI classification."""
+
     memory_type: MemoryType
     confidence: float
     entities: dict
@@ -42,6 +49,7 @@ class ClassificationResult:
 @dataclass
 class Memory:
     """A memory item in Cortex."""
+
     id: str
     text: str
     memory_type: MemoryType
@@ -94,6 +102,9 @@ def generate_response(memory: Memory, action: str) -> dict:
     """
     Generate a conversational response card for the user.
 
+    Creates a Google Chat card with conversational confirmation,
+    the saved content preview, and action buttons.
+
     Args:
         memory: The saved memory
         action: The action taken (saved, updated, deleted, etc.)
@@ -101,9 +112,104 @@ def generate_response(memory: Memory, action: str) -> dict:
     Returns:
         Google Chat card JSON
     """
-    # TODO: Implement response generation
-    # F042: Conversational responses
-    raise NotImplementedError("Response generation not yet implemented")
+    # Build a conversational message based on the action and type
+    type_name = memory.memory_type.value
+
+    # Action-specific messages to make responses feel conversational
+    action_messages = {
+        "saved": f"Got it! I've saved this as a {type_name}.",
+        "updated": f"Done! I've updated your {type_name}.",
+        "deleted": f"Removed. Your {type_name} has been deleted.",
+    }
+
+    header_text = action_messages.get(action, f"Done! {action.capitalize()}.")
+
+    # Create preview text (truncate if too long) and escape HTML for security (H001 fix)
+    raw_preview = (
+        memory.text[:CARD_PREVIEW_LENGTH] + "..."
+        if len(memory.text) > CARD_PREVIEW_LENGTH
+        else memory.text
+    )
+    preview_text = html.escape(raw_preview)
+
+    # Build the Google Chat card response
+    # Reference: https://developers.google.com/chat/api/guides/message-formats/cards
+    card = {
+        "cards": [
+            {
+                "header": {
+                    "title": header_text,
+                    "subtitle": f"ID: {memory.id}",
+                },
+                "sections": [
+                    {
+                        "widgets": [
+                            {
+                                "textParagraph": {
+                                    "text": f"<b>{type_name}</b>: {preview_text}"
+                                }
+                            },
+                            {
+                                "textParagraph": {
+                                    "text": f"Confidence: {memory.confidence:.0%}"
+                                }
+                            },
+                        ]
+                    },
+                    {
+                        "widgets": [
+                            {
+                                "buttons": [
+                                    {
+                                        "textButton": {
+                                            "text": (
+                                                "Done"
+                                                if type_name == "Task"
+                                                else "Edit"
+                                            ),
+                                            "onClick": {
+                                                "action": {
+                                                    "actionMethodName": (
+                                                        "mark_done"
+                                                        if type_name == "Task"
+                                                        else "edit"
+                                                    ),
+                                                    "parameters": [
+                                                        {
+                                                            "key": "memory_id",
+                                                            "value": memory.id,
+                                                        }
+                                                    ],
+                                                }
+                                            },
+                                        }
+                                    },
+                                    {
+                                        "textButton": {
+                                            "text": "Delete",
+                                            "onClick": {
+                                                "action": {
+                                                    "actionMethodName": "delete",
+                                                    "parameters": [
+                                                        {
+                                                            "key": "memory_id",
+                                                            "value": memory.id,
+                                                        }
+                                                    ],
+                                                }
+                                            },
+                                        }
+                                    },
+                                ]
+                            }
+                        ]
+                    },
+                ],
+            }
+        ]
+    }
+
+    return card
 
 
 def search(query: str, limit: int = 5) -> list[Memory]:

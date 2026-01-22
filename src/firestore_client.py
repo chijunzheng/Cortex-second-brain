@@ -3,15 +3,45 @@ Firestore Client
 
 Handles all interactions with Google Cloud Firestore for storing
 and retrieving memories with vector embeddings.
+
+For TDD testing, this module uses an in-memory store that can be
+swapped out for actual Firestore when GCP credentials are available.
 """
 
 from typing import Optional
-from .agent import Memory, MemoryType, MemoryStatus
+
+from .agent import Memory, MemoryStatus, MemoryType
+
+# WARNING: In-memory store for TDD testing only. NOT thread-safe.
+# Production must use actual Firestore with proper concurrency handling.
+# This allows tests to run without GCP credentials.
+_memory_store: dict[str, Memory] = {}
+
+
+def clear_memory_store() -> None:
+    """
+    Clear the in-memory store. Used for test isolation.
+    """
+    global _memory_store
+    _memory_store = {}
+
+
+def get_memory_store() -> dict[str, Memory]:
+    """
+    Get the current in-memory store. Used for test verification.
+
+    Returns:
+        The current memory store dictionary
+    """
+    return _memory_store
 
 
 def save_memory(memory: Memory) -> str:
     """
     Save a memory to Firestore with vector embedding.
+
+    For TDD testing, this saves to an in-memory store.
+    In production, this will save to Firestore with an embedding.
 
     Args:
         memory: The memory to save
@@ -19,14 +49,17 @@ def save_memory(memory: Memory) -> str:
     Returns:
         The document ID
     """
-    # TODO: Implement Firestore save with embedding
-    # F013: Save to Firestore with embedding
-    raise NotImplementedError("Firestore save not yet implemented")
+    # Store the memory using its ID as the key
+    _memory_store[memory.id] = memory
+    return memory.id
 
 
 def get_memory(memory_id: str) -> Optional[Memory]:
     """
     Retrieve a memory by ID.
+
+    For TDD testing, this retrieves from an in-memory store.
+    In production, this will retrieve from Firestore.
 
     Args:
         memory_id: The document ID
@@ -34,8 +67,7 @@ def get_memory(memory_id: str) -> Optional[Memory]:
     Returns:
         The memory if found, None otherwise
     """
-    # TODO: Implement Firestore get
-    raise NotImplementedError("Firestore get not yet implemented")
+    return _memory_store.get(memory_id)
 
 
 def update_memory(memory_id: str, updates: dict) -> bool:

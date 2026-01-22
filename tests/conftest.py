@@ -4,9 +4,28 @@ Pytest Configuration and Fixtures
 Provides shared fixtures for Cortex tests.
 """
 
-import pytest
-from typing import Generator
 import os
+from typing import Generator
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def cleanup_stores():
+    """
+    Clear in-memory stores before and after each test.
+
+    This ensures test isolation - one test's data doesn't
+    affect another test's results. (H003 fix)
+    """
+    from src.firestore_client import clear_memory_store
+    from src.sheets_sync import clear_sheets_store
+
+    clear_memory_store()
+    clear_sheets_store()
+    yield
+    clear_memory_store()
+    clear_sheets_store()
 
 
 @pytest.fixture
