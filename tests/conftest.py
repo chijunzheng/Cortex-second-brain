@@ -18,16 +18,18 @@ def cleanup_stores():
     This ensures test isolation - one test's data doesn't
     affect another test's results. (H003 fix)
     """
-    from src.firestore_client import clear_memory_store
+    from src.firestore_client import clear_memory_store, clear_deleted_store
     from src.sheets_sync import clear_logs_store, clear_sheets_store
     from src.agent import clear_conversation_context
 
     clear_memory_store()
+    clear_deleted_store()
     clear_sheets_store()
     clear_logs_store()
     clear_conversation_context()
     yield
     clear_memory_store()
+    clear_deleted_store()
     clear_sheets_store()
     clear_logs_store()
     clear_conversation_context()

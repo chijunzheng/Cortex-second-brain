@@ -164,12 +164,63 @@ class TestUndo:
 
     def test_undo_restores_deleted_memory(self):
         """T003: Verify memory restored in Firestore"""
-        # This requires implementing soft delete with 30s window
-        pytest.fail("Undo functionality not yet implemented")
+        from src.firestore_client import soft_delete_memory, undo_delete
+
+        # Create memory
+        memory = Memory(
+            id="undo-test-1",
+            text="Test undo restore",
+            memory_type=MemoryType.TASK,
+            status=MemoryStatus.PENDING,
+            confidence=0.95,
+            entities={},
+            created_at="2026-01-21T00:00:00Z",
+        )
+        save_memory(memory)
+
+        # Soft delete
+        soft_delete_memory("undo-test-1")
+        assert get_memory("undo-test-1") is None
+
+        # Undo
+        result = undo_delete("undo-test-1")
+        assert result is True
+
+        # Verify restored
+        restored = get_memory("undo-test-1")
+        assert restored is not None
+        assert restored.text == "Test undo restore"
 
     def test_undo_fails_after_30_seconds(self):
         """T005: Try Undo after 30 seconds - verify it fails gracefully"""
-        pytest.fail("Undo timeout not yet implemented")
+        import time
+        from src.firestore_client import soft_delete_memory, undo_delete, _deleted_store
+
+        # Create memory
+        memory = Memory(
+            id="undo-timeout-test",
+            text="Test timeout",
+            memory_type=MemoryType.TASK,
+            status=MemoryStatus.PENDING,
+            confidence=0.95,
+            entities={},
+            created_at="2026-01-21T00:00:00Z",
+        )
+        save_memory(memory)
+
+        # Soft delete
+        soft_delete_memory("undo-timeout-test")
+
+        # Simulate 31 seconds passing by backdating the timestamp
+        if "undo-timeout-test" in _deleted_store:
+            _deleted_store["undo-timeout-test"]["deleted_at"] = time.time() - 31
+
+        # Undo should fail
+        result = undo_delete("undo-timeout-test")
+        assert result is False
+
+        # Memory should still be gone
+        assert get_memory("undo-timeout-test") is None
 
 
 class TestChangeType:

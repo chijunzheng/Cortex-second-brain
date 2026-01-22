@@ -8,6 +8,7 @@ For TDD testing, this module uses an in-memory store that can be
 swapped out for actual Firestore when GCP credentials are available.
 """
 
+import time
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Optional
@@ -19,6 +20,13 @@ from .agent import Memory, MemoryStatus, MemoryType
 # This allows tests to run without GCP credentials.
 _memory_store: dict[str, Memory] = {}
 
+# Soft delete store for undo functionality (F024)
+# Stores deleted memories with deletion timestamp for 30-second recovery window
+_deleted_store: dict[str, dict] = {}
+
+# Undo timeout in seconds
+UNDO_TIMEOUT_SECONDS = 30
+
 
 def clear_memory_store() -> None:
     """
@@ -26,6 +34,14 @@ def clear_memory_store() -> None:
     """
     global _memory_store
     _memory_store = {}
+
+
+def clear_deleted_store() -> None:
+    """
+    Clear the deleted memory store. Used for test isolation.
+    """
+    global _deleted_store
+    _deleted_store = {}
 
 
 def get_memory_store() -> dict[str, Memory]:
@@ -213,3 +229,107 @@ def generate_embedding(text: str) -> list[float]:
     # TODO: Implement embedding generation
     # F013: Vector embedding
     raise NotImplementedError("Embedding generation not yet implemented")
+
+
+# =============================================================================
+# Undo Functionality (F024)
+# =============================================================================
+
+
+def soft_delete_memory(memory_id: str) -> bool:
+    """
+    Soft delete a memory, allowing undo within 30 seconds.
+
+    Moves the memory to the deleted store with a timestamp.
+    The memory can be restored using undo_delete() within
+    UNDO_TIMEOUT_SECONDS.
+
+    Args:
+        memory_id: The ID of the memory to delete
+
+    Returns:
+        True if memory was found and soft deleted, False if not found
+    """
+    global _memory_store, _deleted_store
+
+    # Check if memory exists
+    memory = _memory_store.get(memory_id)
+    if memory is None:
+        return False
+
+    # Move to deleted store with timestamp
+    _deleted_store[memory_id] = {
+        "memory": memory,
+        "deleted_at": time.time(),
+    }
+
+    # Remove from main store
+    del _memory_store[memory_id]
+    return True
+
+
+def get_deleted_memory(memory_id: str) -> Optional[dict]:
+    """
+    Get a soft-deleted memory from the deleted store.
+
+    Args:
+        memory_id: The ID of the deleted memory
+
+    Returns:
+        Dictionary with 'memory' and 'deleted_at' if found, None otherwise
+    """
+    return _deleted_store.get(memory_id)
+
+
+def is_undo_available(memory_id: str) -> bool:
+    """
+    Check if undo is available for a deleted memory.
+
+    Undo is available if the memory exists in the deleted store
+    and was deleted within UNDO_TIMEOUT_SECONDS.
+
+    Args:
+        memory_id: The ID of the deleted memory
+
+    Returns:
+        True if undo is available, False otherwise
+    """
+    deleted = _deleted_store.get(memory_id)
+    if deleted is None:
+        return False
+
+    # Check if within timeout window
+    elapsed = time.time() - deleted["deleted_at"]
+    return elapsed <= UNDO_TIMEOUT_SECONDS
+
+
+def undo_delete(memory_id: str) -> bool:
+    """
+    Undo a soft delete, restoring the memory.
+
+    Restores the memory to the main store if it was deleted
+    within UNDO_TIMEOUT_SECONDS.
+
+    Args:
+        memory_id: The ID of the memory to restore
+
+    Returns:
+        True if memory was restored, False if not found or timeout expired
+    """
+    global _memory_store, _deleted_store
+
+    # Check if undo is available
+    if not is_undo_available(memory_id):
+        return False
+
+    # Get the deleted memory
+    deleted = _deleted_store.get(memory_id)
+    if deleted is None:
+        return False
+
+    # Restore to main store
+    _memory_store[memory_id] = deleted["memory"]
+
+    # Remove from deleted store
+    del _deleted_store[memory_id]
+    return True
