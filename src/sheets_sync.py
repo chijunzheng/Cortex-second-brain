@@ -8,6 +8,7 @@ For TDD testing, this module uses an in-memory store that can be
 swapped out for actual Google Sheets API when credentials are available.
 """
 
+from datetime import datetime, timezone
 from typing import Optional
 
 from .agent import Memory
@@ -16,7 +17,12 @@ from .agent import Memory
 # Production must use actual Google Sheets API with proper error handling.
 # Structure: list of row dictionaries with columns: ID, Date, Type, Preview, Status, Link
 SHEET_PREVIEW_LENGTH = 50  # Max characters for sheet preview column
+LOG_INPUT_MAX_LENGTH = 100  # Max characters for log input column
 _sheets_store: list[dict] = []
+
+# In-memory store for system logs (TDD testing only)
+# Structure: list of log entries with columns: Timestamp, Input, Action, Confidence, Latency
+_logs_store: list[dict] = []
 
 
 def clear_sheets_store() -> None:
@@ -35,6 +41,24 @@ def get_sheets_store() -> list[dict]:
         The current sheets store as a list of row dictionaries
     """
     return _sheets_store
+
+
+def clear_logs_store() -> None:
+    """
+    Clear the in-memory logs store. Used for test isolation.
+    """
+    global _logs_store
+    _logs_store = []
+
+
+def get_logs_store() -> list[dict]:
+    """
+    Get the current logs store. Used for test verification.
+
+    Returns:
+        The current logs store as a list of log entry dictionaries
+    """
+    return _logs_store
 
 
 def append_to_master_index(memory: Memory) -> bool:
@@ -134,18 +158,29 @@ def log_action(
     """
     Log an action to the _System_Logs sheet.
 
+    For TDD testing, this appends to an in-memory log store.
+    In production, this will append to a Google Sheet tab.
+
     Args:
-        input_text: The user's raw input
+        input_text: The user's raw input (truncated to LOG_INPUT_MAX_LENGTH chars)
         action: What happened (e.g., "Saved to Tasks")
-        confidence: The classification confidence
+        confidence: The classification confidence (0.00 to 1.00)
         latency_ms: Processing time in milliseconds
 
     Returns:
         True if successful
     """
-    # TODO: Implement system logging
-    # F015: System logging
-    raise NotImplementedError("System logging not yet implemented")
+    # Create log entry with required columns
+    log_entry = {
+        "Timestamp": datetime.now(timezone.utc).isoformat(),
+        "Input": input_text[:LOG_INPUT_MAX_LENGTH],  # Truncate long inputs
+        "Action": action,
+        "Confidence": f"{confidence:.2f}",
+        "Latency": latency_ms,
+    }
+
+    _logs_store.append(log_entry)
+    return True
 
 
 def get_sheet_client():

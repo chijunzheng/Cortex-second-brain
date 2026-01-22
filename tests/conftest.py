@@ -19,13 +19,15 @@ def cleanup_stores():
     affect another test's results. (H003 fix)
     """
     from src.firestore_client import clear_memory_store
-    from src.sheets_sync import clear_sheets_store
+    from src.sheets_sync import clear_logs_store, clear_sheets_store
 
     clear_memory_store()
     clear_sheets_store()
+    clear_logs_store()
     yield
     clear_memory_store()
     clear_sheets_store()
+    clear_logs_store()
 
 
 @pytest.fixture

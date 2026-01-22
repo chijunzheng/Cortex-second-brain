@@ -6,6 +6,7 @@ Google Chat webhook endpoint for the Cortex Second Brain system.
 """
 
 import os
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -13,7 +14,7 @@ from flask import Flask, jsonify, request
 
 from .agent import Memory, MemoryStatus, classify, generate_response
 from .firestore_client import save_memory
-from .sheets_sync import append_to_master_index
+from .sheets_sync import append_to_master_index, log_action
 
 app = Flask(__name__)
 
@@ -55,6 +56,9 @@ def chat_webhook():
     Returns:
         Google Chat card response with confirmation
     """
+    # F015: Record start time for latency tracking
+    start_time = time.time()
+
     # Parse the incoming request
     data = request.get_json()
 
@@ -107,6 +111,11 @@ def chat_webhook():
 
     # Generate and return the confirmation response
     response = generate_response(memory, "saved")
+
+    # F015: Calculate latency and log the action
+    latency_ms = int((time.time() - start_time) * 1000)
+    action = f"Saved to {memory.memory_type.value}s"
+    log_action(text, action, memory.confidence, latency_ms)
 
     return jsonify(response), 200
 
