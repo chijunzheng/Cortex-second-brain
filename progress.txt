@@ -145,8 +145,45 @@ Last Updated: 2026-01-21
 - Completed: 12/62 features (F001-F012)
 - Tests passing: 25/31 (6 failing are unimplemented F033-F035)
 
+## Session 4: Features F016-F025 (TDD Feature Agent)
+
+### Completed
+- F016-F020: Retrieval features (search, browse by type, inventory, memory lane, project status)
+- F021-F023, F025: Edit/Delete operations (edit, delete, mark done, change type)
+
+### Implementation Highlights
+- **Text-based search**: Keyword overlap scoring with phrase match bonuses
+- **Entity matching**: Bonus points for matching extracted entities
+- **Type filtering**: list_by_type() for browsing by memory category
+- **Edit operations**: Using dataclasses.replace() for immutable updates
+- **Automatic timestamps**: updated_at set on all modifications
+
+### Git Commits
+- cd447bd: feat(edit): implement F021-F023, F025 edit/delete operations
+- cffeb2a: feat(search): implement F016-F020 retrieval features
+
+### Status
+- Completed: 21/62 features
+- Tests passing: 59/80 (21 failing are unimplemented features)
+
+### Remaining Features by Category
+**Not Yet Implemented:**
+- F024: Undo (complex - needs soft delete with 30s window)
+- F026-F029: Entity extraction (date, person, amount, recurring)
+- F030-F032: Linking (task to project, idea promotion)
+- F033-F035: Media capture (image, PDF, voice)
+- F036-F040: Error handling
+- F041-F044: UX features (help, conversational, buttons, why)
+- F045-F047: Digest features
+- F048-F049: Persistence verification (needs real databases)
+- F050-F052: Security
+- F053-F055: Performance
+- F056-F057: Inventory management
+- F058-F060: Shortcuts
+- F061-F062: Multi-turn context
+
 ## Next Steps
-1. Implement F021-F025 (Edit/Delete/Mark done operations)
-2. Implement F036-F040 (Error handling)
-3. Implement F041-F044 (UX features: help, conversational, buttons)
+1. Implement F026-F028 (Entity extraction for improved search)
+2. Implement F041-F044 (UX features)
+3. Implement F036 (Empty input handling - already partially working)
 4. Continue through remaining features by priority
