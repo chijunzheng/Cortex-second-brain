@@ -956,6 +956,99 @@ _NON_PERSON_WORDS = frozenset(
     ]
 )
 
+# =============================================================================
+# Recurring Detection (F029)
+# =============================================================================
+# Patterns and keywords that suggest recurring tasks/events.
+# These are matched to suggest recurrence intervals to the user.
+
+# Keywords/phrases that suggest specific recurrence intervals
+_RECURRING_PATTERNS: dict[str, list[str]] = {
+    # Daily recurrence
+    "daily": [
+        r"\bdaily\b",
+        r"\bevery\s+day\b",
+        r"\beach\s+day\b",
+    ],
+    # Weekly recurrence
+    "weekly": [
+        r"\bweekly\b",
+        r"\bevery\s+week\b",
+        r"\beach\s+week\b",
+    ],
+    # Biweekly recurrence
+    "biweekly": [
+        r"\bbiweekly\b",
+        r"\bbi-weekly\b",
+        r"\bevery\s+(?:two|2)\s+weeks?\b",
+        r"\bpaycheck\b",  # Common biweekly item
+    ],
+    # Monthly recurrence
+    "monthly": [
+        r"\bmonthly\b",
+        r"\bevery\s+month\b",
+        r"\beach\s+month\b",
+        r"\brent\b",  # Rent is typically monthly
+        r"\bmortgage\b",  # Mortgage is typically monthly
+        r"\bbill\b",  # Bills are typically monthly
+        r"\bsubscription\b",  # Subscriptions are typically monthly
+        r"\butility\b",  # Utilities are typically monthly
+        r"\binsurance\s+(?:payment|premium)\b",
+    ],
+    # Quarterly recurrence
+    "quarterly": [
+        r"\bquarterly\b",
+        r"\bevery\s+(?:three|3)\s+months?\b",
+        r"\bevery\s+quarter\b",
+    ],
+    # Yearly recurrence
+    "yearly": [
+        r"\byearly\b",
+        r"\bannual(?:ly)?\b",
+        r"\bevery\s+year\b",
+        r"\beach\s+year\b",
+    ],
+}
+
+
+def detect_recurring_pattern(text: str) -> str | None:
+    """
+    Detect if text suggests a recurring pattern.
+
+    Analyzes the input text for keywords and phrases that indicate
+    the task or event might be recurring, and returns the suggested
+    recurrence interval.
+
+    Args:
+        text: The input text to analyze
+
+    Returns:
+        Recurrence interval string ("daily", "weekly", "biweekly",
+        "monthly", "quarterly", "yearly") or None if no pattern detected
+
+    Examples:
+        >>> detect_recurring_pattern("Pay rent")
+        "monthly"
+        >>> detect_recurring_pattern("Weekly standup")
+        "weekly"
+        >>> detect_recurring_pattern("Buy milk")
+        None
+    """
+    text_lower = text.lower()
+
+    # Check each recurrence type in order of specificity
+    # (more specific patterns like "biweekly" before "weekly")
+    check_order = ["daily", "biweekly", "weekly", "quarterly", "yearly", "monthly"]
+
+    for recurrence_type in check_order:
+        patterns = _RECURRING_PATTERNS.get(recurrence_type, [])
+        for pattern in patterns:
+            if re.search(pattern, text_lower):
+                return recurrence_type
+
+    return None
+
+
 # Amount patterns for extraction (F028)
 _AMOUNT_PATTERNS = [
     # Dollar amounts with optional k/m suffix (e.g., "$5000", "$5k", "$5.5M")
@@ -1133,7 +1226,7 @@ def _extract_amounts(text: str) -> list[str]:
 
 def extract_entities(text: str) -> dict:
     """
-    Extract entities from text: dates, people, amounts.
+    Extract entities from text: dates, people, amounts, recurrence.
 
     Combines the extraction of multiple entity types into a single
     structured result that can be used for classification metadata.
@@ -1147,6 +1240,7 @@ def extract_entities(text: str) -> dict:
         - due_date: First date found (primary date for scheduling)
         - people: List of person names found
         - amounts: List of monetary amounts/percentages found
+        - suggested_recurrence: Suggested recurrence interval (F029)
     """
     entities: dict[str, str | list[str]] = {}
 
@@ -1166,6 +1260,11 @@ def extract_entities(text: str) -> dict:
     amounts = _extract_amounts(text)
     if amounts:
         entities["amounts"] = amounts
+
+    # Detect recurring patterns (F029)
+    recurrence = detect_recurring_pattern(text)
+    if recurrence:
+        entities["suggested_recurrence"] = recurrence
 
     return entities
 
