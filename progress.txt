@@ -182,8 +182,55 @@ Last Updated: 2026-01-21
 - F058-F060: Shortcuts
 - F061-F062: Multi-turn context
 
+## Session 5: Features F015, F026-F028, F036 (TDD Feature Agent)
+
+### Completed
+- F015: System logging (latency tracking, action logging)
+- F026-F028: Entity extraction (dates, people, amounts)
+- F036: Empty input handling (already working from F001)
+
+### Implementation Highlights
+- **Entity extraction**: Regex-based extraction with intelligent filtering
+- **Date parsing**: Relative dates, absolute dates, times, numeric formats
+- **Person detection**: Heuristics for names after trigger words
+- **Amount parsing**: Currency, percentages, fractions
+- **Latency tracking**: Measures and logs processing time per request
+
+### Git Commits
+- 122e5e3: feat(entities): implement F026-F028 entity extraction
+- 6dc2915: feat(logging): implement F015 system logging
+
+### Status
+- **Completed: 26/62 features**
+- **Tests passing: 99/120**
+- **Test coverage**: 82.5%
+
+### Features Completed (All)
+| Feature | Name | Category |
+|---------|------|----------|
+| F001 | Text capture via chat | capture |
+| F002-F008 | Classification (7 types) | classification |
+| F009-F012 | Tiered confidence | classification |
+| F015 | System logging | storage |
+| F016-F020 | Retrieval features | retrieval |
+| F021-F023, F025 | Edit/Delete/Mark done/Change type | edit |
+| F026-F028 | Entity extraction | extraction |
+| F036 | Empty input handling | error |
+
+### Remaining Features (Complex/Deferred)
+- **F024**: Undo (needs soft delete with 30s TTL)
+- **F029**: Recurring detection
+- **F030-F032**: Linking (task-project, idea promotion)
+- **F033-F035**: Media capture (image, PDF, voice)
+- **F037-F040**: Error handling (failure simulation needed)
+- **F041-F044**: UX features
+- **F045-F047**: Digest features
+- **F048-F049**: Persistence verification (needs real DB)
+- **F050-F055**: Security & Performance
+- **F056-F062**: Inventory, Shortcuts, Multi-turn
+
 ## Next Steps
-1. Implement F026-F028 (Entity extraction for improved search)
-2. Implement F041-F044 (UX features)
-3. Implement F036 (Empty input handling - already partially working)
-4. Continue through remaining features by priority
+1. Deploy to Cloud Run for real-world testing
+2. Connect to actual Firestore and Google Sheets
+3. Add Vertex AI integration for real embeddings
+4. Implement remaining features with cloud services
