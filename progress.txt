@@ -427,8 +427,73 @@ TELEGRAM_BOT_TOKEN=***
 - Performance optimization for cold starts
 - Persistent conversation memory (currently in-memory, resets on container restart)
 
+## Session 8b: AI Enhancement Pipeline Merge (2026-01-22)
+
+### Merged Branch
+- Branch: `claude/brainstorm-daily-improvements-DalLy`
+- Commit: c715fd2 → f085b7d (merged into main)
+
+### New Files Added
+| File | Description |
+|------|-------------|
+| src/ai_enhancer.py | 636 lines - AI enhancement pipeline using Gemini 2.0 Flash |
+| src/models.py | 435 lines - EnhancedMemory and Entities dataclasses |
+| COST_ESTIMATE.md | 207 lines - Monthly pricing breakdown ($0.01-$0.50/month) |
+
+### Key Features from Merge
+
+#### 1. Enhanced Data Model
+- **EnhancedMemory dataclass**: Extends Memory with domain, summary, priority, sentiment, tags, expires
+- **Entities model**: Structured extraction for dates, people, amounts, locations, products
+
+#### 2. Life Domains (10 categories)
+- Home, Finance, Health, Work, Relationships
+- Learning, Travel, Family, Creative, General
+
+#### 3. AI Enhancement Pipeline
+- Normalizes dates (e.g., "tomorrow" → actual date)
+- Extracts entities (people, amounts, locations, products)
+- Infers priority (1-5) and sentiment (positive/negative/neutral)
+- Generates summaries
+- Finds related memories
+
+#### 4. Expanded Google Sheets
+- Now 11 columns: ID, Date, Type, Text, Status, Entities, Domain, Summary, Priority, Tags, Expires
+
+#### 5. Cost Estimate
+- Estimated monthly cost: $0.01 - $0.50
+- Breakdown includes Firestore reads/writes, Vertex AI embeddings, Gemini API calls
+
+### Git History
+```
+fc31fb7 feat(receipts): add receipt scanning with Gemini vision
+fbbb23e docs: update progress.txt with Session 8 accomplishments
+01a5cbe feat(agent): replace rule-based with ADK AI orchestrator
+c715fd2 feat(core): add AI enhancement pipeline (merged)
+f085b7d Merge branch 'claude/brainstorm-daily-improvements-DalLy'
+```
+
+### Current Codebase Summary
+| File | Lines | Purpose |
+|------|-------|---------|
+| src/cortex_agent.py | ~1100 | ADK agent with 12+ tools |
+| src/ai_enhancer.py | 636 | Gemini-powered input enhancement |
+| src/models.py | 435 | Data models (Memory, EnhancedMemory, Entities) |
+| src/sheets_sync.py | ~650 | Google Sheets sync (3 tabs) |
+| src/main.py | ~200 | Flask app with webhooks |
+| src/telegram_bot.py | ~180 | Telegram API integration |
+
+### Status After Merge
+- **Total Features**: 56/62 core + Receipt Scanning + AI Enhancement
+- **Sheet Tabs**: Master_Index, _System_Logs, Receipts
+- **AI Models Used**:
+  - Gemini 2.5 Flash (agent orchestration)
+  - Gemini 2.0 Flash (vision/enhancement)
+  - text-embedding-004 (vector embeddings)
+
 ## Next Steps
-1. Test receipt scanning with real receipts
-2. Add Cloud Storage for receipt image archival
-3. Implement PDF and voice capture (F033-F035)
-4. Add persistent session storage (Redis or Firestore)
+1. Deploy merged code to Cloud Run
+2. Test receipt scanning with real receipts
+3. Test AI enhancement pipeline
+4. Implement PDF and voice capture (F033-F035)
+5. Add persistent session storage
