@@ -79,10 +79,12 @@ def telegram_webhook():
     Telegram webhook endpoint.
 
     Processes messages through the Cortex AI agent.
+    Handles both text messages and photo messages (for receipt scanning).
     """
-    from .cortex_agent import process_message
-    from .telegram_bot import send_message
+    from .cortex_agent import process_message, process_receipt
+    from .telegram_bot import send_message, download_photo
     from .sheets_sync import log_action
+    import base64
 
     start_time = time.time()
 
@@ -92,9 +94,60 @@ def telegram_webhook():
 
     message = data.get("message", {})
     chat_id = message.get("chat", {}).get("id")
+
+    if not chat_id:
+        return jsonify({"ok": True}), 200
+
+    # Check if this is a photo message (receipt scanning)
+    photo = message.get("photo")
+    if photo:
+        print(f"[Cortex] Received photo from {chat_id}, processing as receipt...")
+        send_message(chat_id, "Processing your receipt...")
+
+        try:
+            # Download the photo
+            photo_bytes = download_photo(photo)
+            if not photo_bytes:
+                send_message(chat_id, "Sorry, I couldn't download the image. Please try again.")
+                return jsonify({"ok": True}), 200
+
+            # Convert to base64 and process
+            image_base64 = base64.b64encode(photo_bytes).decode('utf-8')
+            result = process_receipt(image_base64)
+
+            latency_ms = int((time.time() - start_time) * 1000)
+
+            if "error" in result:
+                send_message(chat_id, f"Could not process receipt: {result['error']}")
+                log_action("Receipt photo", f"Error: {result['error'][:50]}", 0.0, latency_ms)
+            else:
+                # Format nice response
+                response = (
+                    f"Receipt saved!\n\n"
+                    f"Store: {result.get('store', 'Unknown')}\n"
+                    f"Date: {result.get('date', 'Unknown')}\n"
+                    f"Total: {result.get('total', '$0.00')}\n"
+                    f"Category: {result.get('category', 'Other')}"
+                )
+                send_message(chat_id, response)
+                log_action("Receipt photo", f"Saved: {result.get('store')} - {result.get('total')}", 1.0, latency_ms)
+
+            print(f"[Cortex] Receipt processed in {latency_ms}ms")
+
+        except Exception as e:
+            print(f"[Cortex] Receipt error: {e}")
+            import traceback
+            traceback.print_exc()
+            send_message(chat_id, f"Sorry, I encountered an error processing the receipt: {str(e)[:100]}")
+            latency_ms = int((time.time() - start_time) * 1000)
+            log_action("Receipt photo", f"Error: {str(e)[:50]}", 0.0, latency_ms)
+
+        return jsonify({"ok": True}), 200
+
+    # Handle text messages
     text = message.get("text", "").strip()
 
-    if not text or not chat_id:
+    if not text:
         return jsonify({"ok": True}), 200
 
     if len(text) > MAX_TEXT_LENGTH:

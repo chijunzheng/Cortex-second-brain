@@ -24,6 +24,20 @@ SHEET_TEXT_MAX_LENGTH = 5000  # Store full text up to 5000 chars
 LOG_INPUT_MAX_LENGTH = 100
 MASTER_INDEX_SHEET = "Master_Index"
 SYSTEM_LOGS_SHEET = "_System_Logs"
+RECEIPTS_SHEET = "Receipts"
+
+# Receipt categories for auto-detection
+RECEIPT_CATEGORIES = [
+    "Food & Dining",
+    "Groceries",
+    "Transportation",
+    "Shopping",
+    "Entertainment",
+    "Bills & Utilities",
+    "Healthcare",
+    "Travel",
+    "Other"
+]
 
 # Lazy-loaded sheets service
 _sheets_service = None
@@ -68,7 +82,7 @@ def _get_sheets_service():
 
 def _ensure_spreadsheet_setup():
     """
-    Ensure the spreadsheet has the required sheets (Master_Index, _System_Logs).
+    Ensure the spreadsheet has the required sheets (Master_Index, _System_Logs, Receipts).
     Creates them if they don't exist.
     """
     if not _USE_REAL_SHEETS or not _SPREADSHEET_ID:
@@ -104,6 +118,14 @@ def _ensure_spreadsheet_setup():
             requests.append({
                 'addSheet': {
                     'properties': {'title': SYSTEM_LOGS_SHEET}
+                }
+            })
+
+        # Create Receipts if missing
+        if RECEIPTS_SHEET not in existing_sheets:
+            requests.append({
+                'addSheet': {
+                    'properties': {'title': RECEIPTS_SHEET}
                 }
             })
 
@@ -158,6 +180,21 @@ def _add_headers_if_needed():
                 range=f"{SYSTEM_LOGS_SHEET}!A1:E1",
                 valueInputOption='RAW',
                 body={'values': [['Timestamp', 'Input', 'Action', 'Confidence', 'Latency']]}
+            ).execute()
+
+        # Check if Receipts has headers
+        result = service.spreadsheets().values().get(
+            spreadsheetId=_SPREADSHEET_ID,
+            range=f"{RECEIPTS_SHEET}!A1:D1"
+        ).execute()
+
+        if not result.get('values'):
+            # Add Receipts headers
+            service.spreadsheets().values().update(
+                spreadsheetId=_SPREADSHEET_ID,
+                range=f"{RECEIPTS_SHEET}!A1:D1",
+                valueInputOption='RAW',
+                body={'values': [['Date', 'Store', 'Total', 'Category']]}
             ).execute()
 
     except Exception as e:
@@ -521,6 +558,77 @@ def log_action(input_text: str, action: str, confidence: float, latency_ms: int)
     # Also store in memory (for development or as backup)
     _logs_store.append(log_entry)
     return True
+
+
+# In-memory store for receipts (development/testing)
+_receipts_store: list[dict] = []
+
+
+def append_receipt(date: str, store: str, total: str, category: str) -> bool:
+    """
+    Append a receipt entry to the Receipts sheet.
+
+    Args:
+        date: Receipt date (e.g., "2026-01-22")
+        store: Store/merchant name
+        total: Total amount (e.g., "$45.67")
+        category: Expense category (e.g., "Food & Dining")
+
+    Returns:
+        True if successful
+    """
+    receipt_entry = {
+        "Date": date,
+        "Store": store,
+        "Total": total,
+        "Category": category,
+    }
+
+    if _USE_REAL_SHEETS and _SPREADSHEET_ID:
+        try:
+            _ensure_spreadsheet_setup()
+            service = _get_sheets_service()
+
+            if service:
+                values = [[
+                    receipt_entry["Date"],
+                    receipt_entry["Store"],
+                    receipt_entry["Total"],
+                    receipt_entry["Category"],
+                ]]
+
+                print(f"[Sheets] Appending receipt: {store} - {total}")
+
+                service.spreadsheets().values().append(
+                    spreadsheetId=_SPREADSHEET_ID,
+                    range=f"{RECEIPTS_SHEET}!A:D",
+                    valueInputOption='RAW',
+                    insertDataOption='INSERT_ROWS',
+                    body={'values': values}
+                ).execute()
+
+                print(f"[Sheets] Receipt saved successfully")
+                return True
+
+        except Exception as e:
+            print(f"[Sheets] Receipt error: {e}")
+            return False
+
+    # Development: in-memory store
+    _receipts_store.append(receipt_entry)
+    print(f"[Sheets-Dev] Receipt stored: {store} - {total}")
+    return True
+
+
+def get_receipts_store() -> list[dict]:
+    """Get the in-memory receipts store (for testing)."""
+    return _receipts_store
+
+
+def clear_receipts_store() -> None:
+    """Clear the in-memory receipts store (for testing)."""
+    global _receipts_store
+    _receipts_store = []
 
 
 def get_sheet_client():

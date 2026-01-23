@@ -49,6 +49,72 @@ def send_message(chat_id: int, text: str, parse_mode: str = None) -> dict:
         return {"ok": False, "error": str(e)}
 
 
+def get_file_path(file_id: str) -> Optional[str]:
+    """Get the file path for a Telegram file ID."""
+    url = f"{TELEGRAM_API_BASE}/getFile"
+    payload = {"file_id": file_id}
+
+    try:
+        response = requests.get(url, params=payload, timeout=10)
+        result = response.json()
+
+        if result.get("ok"):
+            return result.get("result", {}).get("file_path")
+        else:
+            print(f"[Telegram] getFile error: {result}")
+            return None
+    except Exception as e:
+        print(f"[Telegram] getFile request error: {e}")
+        return None
+
+
+def download_file(file_path: str) -> Optional[bytes]:
+    """Download a file from Telegram servers."""
+    url = f"https://api.telegram.org/file/bot{TELEGRAM_BOT_TOKEN}/{file_path}"
+
+    try:
+        response = requests.get(url, timeout=30)
+        if response.status_code == 200:
+            return response.content
+        else:
+            print(f"[Telegram] Download error: {response.status_code}")
+            return None
+    except Exception as e:
+        print(f"[Telegram] Download request error: {e}")
+        return None
+
+
+def download_photo(photo_sizes: list) -> Optional[bytes]:
+    """
+    Download the best quality photo from Telegram.
+
+    Args:
+        photo_sizes: List of PhotoSize objects from Telegram
+
+    Returns:
+        Photo bytes or None if download failed
+    """
+    if not photo_sizes:
+        return None
+
+    # Get the largest photo (last in the list)
+    best_photo = photo_sizes[-1]
+    file_id = best_photo.get("file_id")
+
+    if not file_id:
+        return None
+
+    print(f"[Telegram] Downloading photo: {file_id}")
+
+    # Get file path
+    file_path = get_file_path(file_id)
+    if not file_path:
+        return None
+
+    # Download the file
+    return download_file(file_path)
+
+
 def format_card_as_telegram(card_response: dict) -> str:
     """
     Convert a Google Chat card response to Telegram HTML format.

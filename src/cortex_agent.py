@@ -670,6 +670,119 @@ def delete_memory_item(memory_id: str) -> dict:
         return {"message": f"Memory {memory_id} deleted."}
 
 
+def process_receipt(image_base64: str) -> dict:
+    """
+    Process a receipt image and extract structured data.
+
+    Uses Gemini's vision capabilities to extract:
+    - Date: The receipt date
+    - Store: Merchant/store name
+    - Total: Total amount paid
+    - Category: Auto-detected expense category
+
+    Args:
+        image_base64: Base64-encoded image data
+
+    Returns:
+        dict with extracted receipt data or error
+    """
+    import base64
+    from google import genai
+    from google.genai import types
+
+    print(f"[Receipt] Processing receipt image ({len(image_base64)} chars base64)...")
+
+    try:
+        # Initialize Gemini client
+        client = genai.Client()
+
+        # Decode base64 to bytes
+        image_bytes = base64.b64decode(image_base64)
+
+        # Create the prompt for receipt extraction
+        extraction_prompt = """Analyze this receipt image and extract the following information:
+
+1. Date: The date on the receipt (format: YYYY-MM-DD)
+2. Store: The store or merchant name
+3. Total: The total amount paid (include currency symbol, e.g., $45.67)
+4. Category: Categorize this expense as one of:
+   - Food & Dining (restaurants, cafes, fast food)
+   - Groceries (supermarkets, grocery stores)
+   - Transportation (gas, parking, transit, rideshare)
+   - Shopping (retail, clothing, electronics)
+   - Entertainment (movies, games, events)
+   - Bills & Utilities (phone, internet, utilities)
+   - Healthcare (pharmacy, medical)
+   - Travel (hotels, flights, vacation)
+   - Other (anything else)
+
+Respond in this exact JSON format:
+{
+  "date": "YYYY-MM-DD",
+  "store": "Store Name",
+  "total": "$XX.XX",
+  "category": "Category Name"
+}
+
+If you cannot read a field clearly, make your best guess based on context.
+If the image is not a receipt, respond with:
+{"error": "This doesn't appear to be a receipt"}"""
+
+        # Call Gemini with the image
+        response = client.models.generate_content(
+            model="gemini-2.0-flash",
+            contents=[
+                types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"),
+                extraction_prompt
+            ]
+        )
+
+        # Parse the response
+        response_text = response.text.strip()
+        print(f"[Receipt] Gemini response: {response_text}")
+
+        # Extract JSON from response (handle markdown code blocks)
+        if "```json" in response_text:
+            response_text = response_text.split("```json")[1].split("```")[0].strip()
+        elif "```" in response_text:
+            response_text = response_text.split("```")[1].split("```")[0].strip()
+
+        import json
+        receipt_data = json.loads(response_text)
+
+        if "error" in receipt_data:
+            return receipt_data
+
+        # Save to Receipts sheet
+        from .sheets_sync import append_receipt
+        success = append_receipt(
+            date=receipt_data.get("date", "Unknown"),
+            store=receipt_data.get("store", "Unknown"),
+            total=receipt_data.get("total", "$0.00"),
+            category=receipt_data.get("category", "Other")
+        )
+
+        if success:
+            return {
+                "message": "Receipt processed and saved!",
+                "date": receipt_data.get("date"),
+                "store": receipt_data.get("store"),
+                "total": receipt_data.get("total"),
+                "category": receipt_data.get("category")
+            }
+        else:
+            return {"error": "Failed to save receipt to spreadsheet"}
+
+    except json.JSONDecodeError as e:
+        print(f"[Receipt] JSON parse error: {e}")
+        return {"error": f"Could not parse receipt data: {str(e)}"}
+    except Exception as e:
+        print(f"[Receipt] Error processing receipt: {e}")
+        import traceback
+        traceback.print_exc()
+        return {"error": f"Failed to process receipt: {str(e)}"}
+
+
 # =============================================================================
 # Internal Helper Functions
 # =============================================================================
