@@ -341,8 +341,94 @@ Last Updated: 2026-01-21
 | F058-F060 | Shortcuts | shortcuts |
 | F061-F062 | Multi-turn context | multi-turn |
 
+## Session 8: ADK AI Orchestrator + Receipt Scanning (2026-01-22)
+
+### Major Refactor: Rule-Based → AI-Powered
+
+Completely replaced rule-based classification with Google's Agent Development Kit (ADK) powered by Gemini 2.5 Flash as the AI orchestrator.
+
+### Completed Features
+
+#### 1. ADK Agent Integration
+- Created `src/cortex_agent.py` with full ADK integration
+- Agent with 12 function tools: save_task, save_event, save_note, save_memory, save_idea, save_project, save_inventory, search_memories, list_tasks, list_events, mark_task_done, delete_memory_item
+- Conversation memory via InMemorySessionService (per-user sessions)
+- Updated instruction to always search database first for questions
+
+#### 2. Firestore Vector Search Fix
+- **Critical Bug Found**: Embeddings stored as `List[float]` instead of Firestore's `Vector` type
+- `find_nearest()` silently returned empty results
+- Fixed `_memory_to_firestore_dict()` to wrap embeddings in `Vector()` class
+- Created `/migrate` endpoint to convert existing documents
+- Successfully migrated 3 documents to proper Vector type
+
+#### 3. Architecture Implementation
+- **Firestore**: Vector embeddings only (768-dim from text-embedding-004)
+- **Google Sheets**: Plain text master index with columns: ID, Date, Type, Text, Status, Entities
+- 1:1 mapping between stores for each memory
+
+#### 4. System Logging
+- Added `_System_Logs` sheet tab for audit trail
+- Every transaction logged with: Timestamp, Input, Action, Confidence, Latency
+- All timestamps now in EST (UTC-5) format
+
+#### 5. Receipt Scanning Feature (NEW)
+- **Gemini Vision Integration**: Uses multimodal Gemini 2.0 Flash to parse receipt images
+- **Telegram Photo Handling**: Downloads photos via Telegram API, converts to base64
+- **New "Receipts" Sheet Tab**: Columns: Date, Store, Total, Category
+- **Auto-Categorization**: AI detects category (Food & Dining, Groceries, Transportation, Shopping, Entertainment, Bills & Utilities, Healthcare, Travel, Other)
+- **User Flow**: Send photo → "Processing your receipt..." → Confirmation with extracted data
+
+#### 6. Bug Fixes
+- Fixed Telegram 404 error (TELEGRAM_BOT_TOKEN not in env vars)
+- Fixed PROJECT_ID missing causing Firestore RESOURCE_PROJECT_INVALID error
+- Added detailed event logging for agent debugging
+- Fixed empty response issue with enhanced error handling
+
+### Files Modified/Created
+| File | Changes |
+|------|---------|
+| src/cortex_agent.py | NEW - 980+ lines, full ADK agent with tools |
+| src/main.py | Simplified to use ADK agent, added photo handling |
+| src/sheets_sync.py | Added Receipts sheet, append_receipt(), EST timestamps |
+| src/telegram_bot.py | Added download_photo(), get_file_path(), download_file() |
+| requirements.txt | Added google-adk>=1.0.0 |
+| Dockerfile | Unchanged (Python 3.11 slim) |
+
+### Git Commits
+- 01a5cbe: feat(agent): replace rule-based with ADK AI orchestrator
+- Pushed to: git@github.com:chijunzheng/Cortex-second-brain.git
+
+### Deployment
+- Cloud Run: https://cortex-58896183488.us-central1.run.app
+- Region: us-central1
+- Project: adk-coding-agent
+- Revision: cortex-00019-qs2
+
+### Environment Variables
+```
+ENVIRONMENT=production
+PROJECT_ID=adk-coding-agent
+CORTEX_SPREADSHEET_ID=15kcJ64Zjp2Ab0czYmRc-lhYyLlQmKmjra9-tW82xRrw
+GOOGLE_API_KEY=***
+TELEGRAM_BOT_TOKEN=***
+```
+
+### Status
+- **Features Completed**: 56/62 core features + Receipt Scanning (bonus)
+- **Tests**: 337 passing (from TDD sessions)
+- **Live on Cloud Run**: Yes
+- **Telegram Bot**: Working
+- **Vector Search**: Working (after migration)
+- **Sheets Sync**: Working (Master_Index, _System_Logs, Receipts)
+
+### Remaining Work
+- F033-F035: Media capture (image storage to Cloud Storage, PDF parsing, voice transcription)
+- Performance optimization for cold starts
+- Persistent conversation memory (currently in-memory, resets on container restart)
+
 ## Next Steps
-1. Deploy to Cloud Run for real-world testing
-2. Connect to actual Firestore and Google Sheets
-3. Add Vertex AI integration for real embeddings
-4. Implement F033-F035 media capture with Cloud Storage + Vision/Speech APIs
+1. Test receipt scanning with real receipts
+2. Add Cloud Storage for receipt image archival
+3. Implement PDF and voice capture (F033-F035)
+4. Add persistent session storage (Redis or Firestore)
