@@ -992,17 +992,31 @@ If the image is not a receipt, respond with:
         if "error" in receipt_data:
             return receipt_data
 
-        # Save to Receipts sheet
-        from .sheets_sync import append_receipt
-        success = append_receipt(
+        # Parse amount from total string (e.g., "$45.67" -> 45.67)
+        total_str = receipt_data.get("total", "$0.00")
+        try:
+            amount = float(total_str.replace("$", "").replace(",", "").strip())
+        except ValueError:
+            amount = 0.0
+
+        # Save to Transactions sheet (unified financial tracker)
+        from .sheets_sync import append_transaction
+        success = append_transaction(
             date=receipt_data.get("date", "Unknown"),
-            store=receipt_data.get("store", "Unknown"),
-            total=receipt_data.get("total", "$0.00"),
-            category=receipt_data.get("category", "Other")
+            description=receipt_data.get("store", "Unknown"),
+            amount=amount,
+            category=receipt_data.get("category", "Other"),
+            source="Receipt",
+            account="",
+            tags="",
+            receipt_link="",
+            matched=False,
+            notes="Scanned receipt"
         )
 
         if success:
             return {
+                "type": "receipt",
                 "message": "Receipt processed and saved!",
                 "date": receipt_data.get("date"),
                 "store": receipt_data.get("store"),
@@ -1112,18 +1126,31 @@ If you cannot read the PDF clearly, provide your best interpretation."""
             # Save as receipt if it's a financial document
             key_info = pdf_data.get("key_info", {})
             amounts = key_info.get("amounts", [])
-            total = amounts[0] if amounts else "$0.00"
+            total_str = amounts[0] if amounts else "$0.00"
             dates = key_info.get("dates", [])
             date = dates[0] if dates else datetime.now(EST).strftime("%Y-%m-%d")
             orgs = key_info.get("organizations", [])
             store = orgs[0] if orgs else pdf_data.get("title", "Unknown")
 
-            from .sheets_sync import append_receipt
-            append_receipt(
+            # Parse amount from total string
+            try:
+                amount = float(total_str.replace("$", "").replace(",", "").strip())
+            except ValueError:
+                amount = 0.0
+
+            # Save to Transactions sheet (unified financial tracker)
+            from .sheets_sync import append_transaction
+            append_transaction(
                 date=date,
-                store=store,
-                total=total,
-                category="Other"  # Could be enhanced to detect category
+                description=store,
+                amount=amount,
+                category="Other",
+                source="Receipt",
+                account="",
+                tags="",
+                receipt_link=gcs_uri or "",
+                matched=False,
+                notes="PDF receipt"
             )
 
             return {
@@ -1133,7 +1160,7 @@ If you cannot read the PDF clearly, provide your best interpretation."""
                 "title": pdf_data.get("title"),
                 "date": date,
                 "store": store,
-                "total": total,
+                "total": total_str,
                 "gcs_uri": gcs_uri
             }
 
@@ -4185,15 +4212,28 @@ Notes:
 
         # Step 2: Route based on image type
         if image_type == "RECEIPT":
-            # Save to Receipts sheet
+            # Save to Transactions sheet (unified financial tracker)
             receipt_data = analysis.get("receipt_data", {})
             if receipt_data:
-                from .sheets_sync import append_receipt
-                success = append_receipt(
+                # Parse amount from total string
+                total_str = receipt_data.get("total", "$0.00")
+                try:
+                    amount = float(total_str.replace("$", "").replace(",", "").strip())
+                except ValueError:
+                    amount = 0.0
+
+                from .sheets_sync import append_transaction
+                success = append_transaction(
                     date=receipt_data.get("date", "Unknown"),
-                    store=receipt_data.get("store", "Unknown"),
-                    total=receipt_data.get("total", "$0.00"),
-                    category=receipt_data.get("category", "Other")
+                    description=receipt_data.get("store", "Unknown"),
+                    amount=amount,
+                    category=receipt_data.get("category", "Other"),
+                    source="Receipt",
+                    account="",
+                    tags="",
+                    receipt_link=gcs_uri or "",
+                    matched=False,
+                    notes="Scanned receipt"
                 )
                 if success:
                     # Auto-complete related tasks based on receipt content

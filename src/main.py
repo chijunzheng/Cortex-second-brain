@@ -115,20 +115,37 @@ def telegram_webhook():
 
                 # Check if this is a financial statement based on caption or filename
                 text_to_check = (caption + " " + filename).lower()
-                is_cc_statement = any(kw in text_to_check for kw in [
-                    "credit card", "cc statement", "card statement",
+
+                # Credit card keywords (US + Canadian + generic)
+                cc_keywords = [
+                    "credit card", "cc statement", "card statement", "statement",
+                    # US cards
                     "chase", "amex", "american express", "citi", "capital one",
-                    "discover", "visa statement", "mastercard statement"
-                ])
-                is_bank_statement = any(kw in text_to_check for kw in [
-                    "bank statement", "checking", "savings", "bank account",
-                    "wells fargo", "boa", "bank of america"
-                ])
+                    "discover", "visa statement", "mastercard statement",
+                    # Canadian cards
+                    "cathay", "rogers", "td", "rbc", "scotiabank", "bmo", "cibc",
+                    "tangerine", "simplii", "pc financial", "mbna"
+                ]
+                is_cc_statement = any(kw in text_to_check for kw in cc_keywords)
+
+                # Bank statement keywords
+                bank_keywords = [
+                    "bank statement", "checking", "savings", "bank account", "chequing",
+                    # US banks
+                    "wells fargo", "boa", "bank of america",
+                    # Canadian banks
+                    "td bank", "rbc bank", "scotiabank", "bmo bank", "cibc bank"
+                ]
+                is_bank_statement = any(kw in text_to_check for kw in bank_keywords)
 
                 # Extract account name from caption or filename
                 account_name = "Credit Card" if is_cc_statement else "Bank Account"
-                for keyword in ["chase", "amex", "american express", "citi", "capital one",
-                               "discover", "wells fargo", "bank of america", "boa"]:
+                account_keywords = [
+                    "chase", "amex", "american express", "citi", "capital one", "discover",
+                    "wells fargo", "bank of america", "boa",
+                    "cathay", "rogers", "td", "rbc", "scotiabank", "bmo", "cibc", "tangerine"
+                ]
+                for keyword in account_keywords:
                     if keyword in text_to_check:
                         account_name = keyword.title().replace("Boa", "Bank of America")
                         break
