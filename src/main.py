@@ -81,7 +81,7 @@ def telegram_webhook():
     Processes messages through the Cortex AI agent.
     Handles text messages, photo messages, and document uploads (PDFs).
     """
-    from .cortex_agent import process_message, process_photo, process_pdf
+    from .cortex_agent import process_message, process_photo, process_pdf, process_credit_card_statement, process_bank_statement
     from .telegram_bot import send_message, download_photo, download_document, is_pdf_document, is_image_document
     from .sheets_sync import log_action
     import base64
@@ -106,8 +106,6 @@ def telegram_webhook():
 
         # Handle PDF documents
         if is_pdf_document(document):
-            send_message(chat_id, "Processing your PDF document...")
-
             try:
                 # Download the PDF
                 pdf_bytes, filename, mime_type = download_document(document)
@@ -115,8 +113,36 @@ def telegram_webhook():
                     send_message(chat_id, "Sorry, I couldn't download the PDF. Please try again.")
                     return jsonify({"ok": True}), 200
 
-                # Process the PDF
-                result = process_pdf(pdf_bytes, filename=filename, user_id=str(chat_id))
+                # Check if this is a financial statement based on caption or filename
+                text_to_check = (caption + " " + filename).lower()
+                is_cc_statement = any(kw in text_to_check for kw in [
+                    "credit card", "cc statement", "card statement",
+                    "chase", "amex", "american express", "citi", "capital one",
+                    "discover", "visa statement", "mastercard statement"
+                ])
+                is_bank_statement = any(kw in text_to_check for kw in [
+                    "bank statement", "checking", "savings", "bank account",
+                    "wells fargo", "boa", "bank of america"
+                ])
+
+                # Extract account name from caption or filename
+                account_name = "Credit Card" if is_cc_statement else "Bank Account"
+                for keyword in ["chase", "amex", "american express", "citi", "capital one",
+                               "discover", "wells fargo", "bank of america", "boa"]:
+                    if keyword in text_to_check:
+                        account_name = keyword.title().replace("Boa", "Bank of America")
+                        break
+
+                # Route to appropriate processor
+                if is_cc_statement:
+                    send_message(chat_id, f"Processing {account_name} credit card statement...")
+                    result = process_credit_card_statement(pdf_bytes, account_name=account_name, filename=filename)
+                elif is_bank_statement:
+                    send_message(chat_id, f"Processing {account_name} bank statement...")
+                    result = process_bank_statement(pdf_bytes, account_name=account_name, filename=filename)
+                else:
+                    send_message(chat_id, "Processing your PDF document...")
+                    result = process_pdf(pdf_bytes, filename=filename, user_id=str(chat_id))
 
                 latency_ms = int((time.time() - start_time) * 1000)
 
@@ -124,16 +150,73 @@ def telegram_webhook():
                     send_message(chat_id, f"Could not process PDF: {result['error']}")
                     log_action(f"PDF: {filename}", f"Error: {result['error'][:50]}", 0.0, latency_ms)
                 else:
-                    doc_type = result.get("document_type", "document")
+                    result_type = result.get("type", "")
 
-                    if result.get("type") == "receipt_pdf":
+                    if result_type == "credit_card_statement":
+                        # Format category breakdown
+                        categories = result.get("categories", [])
+                        cat_lines = []
+                        for cat, amount in categories[:5]:  # Top 5 categories
+                            cat_lines.append(f"  {cat}: ${amount:.2f}")
+
+                        response = (
+                            f"Credit Card Statement Processed!\n\n"
+                            f"Account: {result.get('account', 'Unknown')}\n"
+                            f"Transactions: {result.get('transactions_saved', 0)} saved"
+                        )
+                        if result.get('duplicates_skipped', 0) > 0:
+                            response += f" ({result['duplicates_skipped']} duplicates skipped)"
+                        if result.get('receipts_matched', 0) > 0:
+                            response += f"\nReceipts Matched: {result['receipts_matched']}"
+                        response += (
+                            f"\n\nTotal Charges: ${result.get('total_charges', 0):.2f}\n"
+                            f"Total Credits: ${result.get('total_credits', 0):.2f}\n"
+                            f"Net: ${result.get('net_total', 0):.2f}"
+                        )
+                        if cat_lines:
+                            response += f"\n\nTop Categories:\n" + "\n".join(cat_lines)
+
+                        log_action(f"CC Statement: {result.get('account')}", f"{result.get('transactions_saved')} transactions", 1.0, latency_ms)
+
+                    elif result_type == "bank_statement":
+                        # Format category breakdown
+                        categories = result.get("categories", [])
+                        cat_lines = []
+                        for cat, amount in categories[:5]:
+                            cat_lines.append(f"  {cat}: ${amount:.2f}")
+
+                        response = (
+                            f"Bank Statement Processed!\n\n"
+                            f"Account: {result.get('account', 'Unknown')}\n"
+                            f"Transactions: {result.get('transactions_saved', 0)} saved"
+                        )
+                        if result.get('duplicates_skipped', 0) > 0:
+                            response += f" ({result['duplicates_skipped']} duplicates skipped)"
+                        if result.get('receipts_matched', 0) > 0:
+                            response += f"\nReceipts Matched: {result['receipts_matched']}"
+                        response += (
+                            f"\n\nIncome: ${result.get('total_income', 0):.2f}\n"
+                            f"Expenses: ${result.get('total_expenses', 0):.2f}\n"
+                            f"Net Cash Flow: ${result.get('net_cashflow', 0):.2f}"
+                        )
+                        if result.get('total_transfers', 0) > 0:
+                            response += f"\nTransfers: ${result.get('total_transfers', 0):.2f}"
+                        if cat_lines:
+                            response += f"\n\nTop Categories:\n" + "\n".join(cat_lines)
+
+                        log_action(f"Bank Statement: {result.get('account')}", f"{result.get('transactions_saved')} transactions", 1.0, latency_ms)
+
+                    elif result_type == "receipt_pdf":
                         response = (
                             f"PDF Receipt processed!\n\n"
                             f"Store: {result.get('store', 'Unknown')}\n"
                             f"Date: {result.get('date', 'Unknown')}\n"
                             f"Total: {result.get('total', '$0.00')}"
                         )
+                        log_action(f"PDF: {filename}", f"Saved: {result.get('title', '')[:50]}", 1.0, latency_ms)
+
                     else:
+                        doc_type = result.get("document_type", "document")
                         key_info = result.get("key_info", {})
                         people = ", ".join(key_info.get("people", []))[:50] if key_info.get("people") else ""
                         dates = ", ".join(key_info.get("dates", []))[:30] if key_info.get("dates") else ""
@@ -149,8 +232,9 @@ def telegram_webhook():
                         if dates:
                             response += f"\nDates: {dates}"
 
+                        log_action(f"PDF: {filename}", f"Saved: {result.get('title', '')[:50]}", 1.0, latency_ms)
+
                     send_message(chat_id, response)
-                    log_action(f"PDF: {filename}", f"Saved: {result.get('title', '')[:50]}", 1.0, latency_ms)
 
                 print(f"[Cortex] PDF processed in {latency_ms}ms")
 

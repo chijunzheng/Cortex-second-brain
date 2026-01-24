@@ -25,6 +25,8 @@ LOG_INPUT_MAX_LENGTH = 100
 MASTER_INDEX_SHEET = "Master_Index"
 SYSTEM_LOGS_SHEET = "_System_Logs"
 RECEIPTS_SHEET = "Receipts"
+TRANSACTIONS_SHEET = "Transactions"
+BUDGETS_SHEET = "Budgets"
 
 # Receipt categories for auto-detection
 RECEIPT_CATEGORIES = [
@@ -129,6 +131,22 @@ def _ensure_spreadsheet_setup():
                 }
             })
 
+        # Create Transactions if missing (unified financial tracker)
+        if TRANSACTIONS_SHEET not in existing_sheets:
+            requests.append({
+                'addSheet': {
+                    'properties': {'title': TRANSACTIONS_SHEET}
+                }
+            })
+
+        # Create Budgets if missing
+        if BUDGETS_SHEET not in existing_sheets:
+            requests.append({
+                'addSheet': {
+                    'properties': {'title': BUDGETS_SHEET}
+                }
+            })
+
         if requests:
             service.spreadsheets().batchUpdate(
                 spreadsheetId=_SPREADSHEET_ID,
@@ -198,6 +216,39 @@ def _add_headers_if_needed():
                 range=f"{RECEIPTS_SHEET}!A1:D1",
                 valueInputOption='RAW',
                 body={'values': [['Date', 'Store', 'Total', 'Category']]}
+            ).execute()
+
+        # Check if Transactions has headers (unified financial tracker)
+        result = service.spreadsheets().values().get(
+            spreadsheetId=_SPREADSHEET_ID,
+            range=f"{TRANSACTIONS_SHEET}!A1:J1"
+        ).execute()
+
+        if not result.get('values'):
+            # Add Transactions headers - unified schema for receipts, bank, CC statements
+            service.spreadsheets().values().update(
+                spreadsheetId=_SPREADSHEET_ID,
+                range=f"{TRANSACTIONS_SHEET}!A1:J1",
+                valueInputOption='RAW',
+                body={'values': [[
+                    'Date', 'Description', 'Amount', 'Category', 'Source',
+                    'Account', 'Tags', 'Receipt_Link', 'Matched', 'Notes'
+                ]]}
+            ).execute()
+
+        # Check if Budgets has headers
+        result = service.spreadsheets().values().get(
+            spreadsheetId=_SPREADSHEET_ID,
+            range=f"{BUDGETS_SHEET}!A1:C1"
+        ).execute()
+
+        if not result.get('values'):
+            # Add Budgets headers
+            service.spreadsheets().values().update(
+                spreadsheetId=_SPREADSHEET_ID,
+                range=f"{BUDGETS_SHEET}!A1:C1",
+                valueInputOption='RAW',
+                body={'values': [['Category', 'Monthly_Budget', 'Alert_Threshold']]}
             ).execute()
 
     except Exception as e:
@@ -836,4 +887,543 @@ def _insert_row_at_top(sheet_name: str, values: list, num_columns: int) -> bool:
 
     except Exception as e:
         print(f"[Sheets] Insert at top error: {e}")
+        return False
+
+
+# =============================================================================
+# Unified Transactions (Phase A: Financial Tracker)
+# =============================================================================
+
+# In-memory stores for development/testing
+_transactions_store: list[dict] = []
+_budgets_store: list[dict] = []
+
+
+def append_transaction(
+    date: str,
+    description: str,
+    amount: float,
+    category: str,
+    source: str = "Manual",
+    account: str = "",
+    tags: str = "",
+    receipt_link: str = "",
+    matched: bool = False,
+    notes: str = ""
+) -> bool:
+    """
+    Append a transaction to the unified Transactions sheet.
+
+    Args:
+        date: Transaction date (YYYY-MM-DD)
+        description: Merchant/payee name
+        amount: Transaction amount (negative for expenses)
+        category: Spending category
+        source: Source type (Receipt, Bank, CC, Manual)
+        account: Card/account name (e.g., "Chase", "Amex")
+        tags: Comma-separated tags (e.g., "tax:business,recurring")
+        receipt_link: GCS URI to receipt photo/PDF
+        matched: TRUE if receipt matched to statement
+        notes: Additional notes
+
+    Returns:
+        True if successful
+    """
+    transaction = {
+        "Date": date,
+        "Description": description,
+        "Amount": amount if isinstance(amount, str) else f"{amount:.2f}",
+        "Category": category,
+        "Source": source,
+        "Account": account,
+        "Tags": tags,
+        "Receipt_Link": receipt_link,
+        "Matched": "TRUE" if matched else "FALSE",
+        "Notes": notes,
+    }
+
+    if _USE_REAL_SHEETS and _SPREADSHEET_ID:
+        try:
+            _ensure_spreadsheet_setup()
+
+            values = [
+                transaction["Date"],
+                transaction["Description"],
+                transaction["Amount"],
+                transaction["Category"],
+                transaction["Source"],
+                transaction["Account"],
+                transaction["Tags"],
+                transaction["Receipt_Link"],
+                transaction["Matched"],
+                transaction["Notes"],
+            ]
+
+            print(f"[Sheets] Inserting transaction: {description} - ${amount}")
+
+            success = _insert_row_at_top(TRANSACTIONS_SHEET, values, 10)  # 10 columns A-J
+
+            if success:
+                print(f"[Sheets] Transaction saved successfully")
+                return True
+            else:
+                print(f"[Sheets] Transaction insert failed")
+                return False
+
+        except Exception as e:
+            print(f"[Sheets] Transaction error: {e}")
+            return False
+
+    # Development: in-memory store
+    _transactions_store.append(transaction)
+    print(f"[Sheets-Dev] Transaction stored: {description} - ${amount}")
+    return True
+
+
+def get_transactions(
+    start_date: str | None = None,
+    end_date: str | None = None,
+    source: str | None = None,
+    category: str | None = None,
+    account: str | None = None
+) -> list[dict]:
+    """
+    Fetch transactions from the Transactions sheet with optional filtering.
+
+    Args:
+        start_date: Optional start date filter (YYYY-MM-DD, inclusive)
+        end_date: Optional end date filter (YYYY-MM-DD, inclusive)
+        source: Filter by source (Receipt, Bank, CC, Manual)
+        category: Filter by category
+        account: Filter by account name
+
+    Returns:
+        List of transaction dictionaries
+    """
+    transactions = []
+
+    if _USE_REAL_SHEETS and _SPREADSHEET_ID:
+        try:
+            service = _get_sheets_service()
+            if not service:
+                print("[Sheets] Could not get sheets service")
+                return []
+
+            # Fetch all transaction data (skip header row)
+            result = service.spreadsheets().values().get(
+                spreadsheetId=_SPREADSHEET_ID,
+                range=f"{TRANSACTIONS_SHEET}!A2:J"
+            ).execute()
+
+            rows = result.get('values', [])
+            print(f"[Sheets] Fetched {len(rows)} transactions from Sheets")
+
+            for row in rows:
+                # Handle rows with missing columns
+                while len(row) < 10:
+                    row.append('')
+
+                transactions.append({
+                    "Date": row[0],
+                    "Description": row[1],
+                    "Amount": row[2],
+                    "Category": row[3],
+                    "Source": row[4],
+                    "Account": row[5],
+                    "Tags": row[6],
+                    "Receipt_Link": row[7],
+                    "Matched": row[8],
+                    "Notes": row[9],
+                })
+
+        except Exception as e:
+            print(f"[Sheets] Error fetching transactions: {e}")
+            return []
+    else:
+        # Development: use in-memory store
+        transactions = list(_transactions_store)
+
+    # Apply filters
+    filtered = []
+    for t in transactions:
+        # Date filter
+        t_date = t.get("Date", "")[:10] if t.get("Date") else ""
+        if start_date and t_date < start_date:
+            continue
+        if end_date and t_date > end_date:
+            continue
+
+        # Source filter
+        if source and t.get("Source", "").lower() != source.lower():
+            continue
+
+        # Category filter
+        if category and t.get("Category", "").lower() != category.lower():
+            continue
+
+        # Account filter
+        if account and t.get("Account", "").lower() != account.lower():
+            continue
+
+        filtered.append(t)
+
+    return filtered
+
+
+def update_transaction_matched(
+    date: str,
+    amount: float,
+    matched: bool = True,
+    receipt_link: str = ""
+) -> bool:
+    """
+    Update a transaction's matched status and receipt link.
+
+    Args:
+        date: Transaction date (YYYY-MM-DD)
+        amount: Transaction amount (for identification)
+        matched: Whether the transaction is matched to a receipt
+        receipt_link: Optional link to the matching receipt
+
+    Returns:
+        True if update successful
+    """
+    global _transactions_store
+
+    print(f"[Sheets] Updating transaction matched: {date} ${amount} -> matched={matched}")
+
+    if not _USE_REAL_SHEETS:
+        # Update in-memory store
+        for tx in _transactions_store:
+            if tx.get("Date") == date and abs(float(tx.get("Amount", 0)) - amount) < 0.01:
+                tx["Matched"] = matched
+                if receipt_link:
+                    tx["Receipt_Link"] = receipt_link
+                print(f"[Sheets] Updated in-memory transaction: {tx.get('Description')}")
+                return True
+        print(f"[Sheets] Transaction not found in store")
+        return False
+
+    # Production: Update in Google Sheets
+    try:
+        service = _get_sheets_service()
+        if not service:
+            return False
+
+        # Find the row with this transaction
+        result = service.spreadsheets().values().get(
+            spreadsheetId=_SPREADSHEET_ID,
+            range=f"{TRANSACTIONS_SHEET}!A:J"
+        ).execute()
+
+        rows = result.get("values", [])
+
+        for i, row in enumerate(rows[1:], start=2):  # Skip header, start at row 2
+            if len(row) >= 3:
+                row_date = row[0] if len(row) > 0 else ""
+                row_amount = float(row[2]) if len(row) > 2 and row[2] else 0
+
+                if row_date == date and abs(row_amount - amount) < 0.01:
+                    # Update columns I (Matched) and H (Receipt_Link)
+                    update_range = f"{TRANSACTIONS_SHEET}!H{i}:I{i}"
+                    update_values = [[receipt_link, "TRUE" if matched else "FALSE"]]
+
+                    service.spreadsheets().values().update(
+                        spreadsheetId=_SPREADSHEET_ID,
+                        range=update_range,
+                        valueInputOption="RAW",
+                        body={"values": update_values}
+                    ).execute()
+
+                    print(f"[Sheets] Updated transaction row {i}")
+                    return True
+
+        print(f"[Sheets] Transaction not found in sheet")
+        return False
+
+    except Exception as e:
+        print(f"[Sheets] Update error: {e}")
+        return False
+
+
+def get_transactions_store() -> list[dict]:
+    """Get the in-memory transactions store (for testing)."""
+    return _transactions_store
+
+
+def clear_transactions_store() -> None:
+    """Clear the in-memory transactions store (for testing)."""
+    global _transactions_store
+    _transactions_store = []
+
+
+# =============================================================================
+# Budget Management
+# =============================================================================
+
+def set_budget(category: str, monthly_budget: float, alert_threshold: int = 80) -> bool:
+    """
+    Set or update a budget for a category.
+
+    Args:
+        category: Spending category
+        monthly_budget: Monthly budget amount
+        alert_threshold: Percentage at which to trigger alert (default 80%)
+
+    Returns:
+        True if successful
+    """
+    budget = {
+        "Category": category,
+        "Monthly_Budget": str(monthly_budget),
+        "Alert_Threshold": str(alert_threshold),
+    }
+
+    if _USE_REAL_SHEETS and _SPREADSHEET_ID:
+        try:
+            _ensure_spreadsheet_setup()
+            service = _get_sheets_service()
+            if not service:
+                return False
+
+            # Check if category already exists
+            result = service.spreadsheets().values().get(
+                spreadsheetId=_SPREADSHEET_ID,
+                range=f"{BUDGETS_SHEET}!A2:C"
+            ).execute()
+
+            rows = result.get('values', [])
+            row_index = None
+            for i, row in enumerate(rows):
+                if row and row[0].lower() == category.lower():
+                    row_index = i + 2  # +2 for header and 1-indexing
+                    break
+
+            values = [[category, str(monthly_budget), str(alert_threshold)]]
+
+            if row_index:
+                # Update existing row
+                service.spreadsheets().values().update(
+                    spreadsheetId=_SPREADSHEET_ID,
+                    range=f"{BUDGETS_SHEET}!A{row_index}:C{row_index}",
+                    valueInputOption='RAW',
+                    body={'values': values}
+                ).execute()
+                print(f"[Sheets] Updated budget for {category}: ${monthly_budget}")
+            else:
+                # Append new row
+                service.spreadsheets().values().append(
+                    spreadsheetId=_SPREADSHEET_ID,
+                    range=f"{BUDGETS_SHEET}!A:C",
+                    valueInputOption='RAW',
+                    body={'values': values}
+                ).execute()
+                print(f"[Sheets] Created budget for {category}: ${monthly_budget}")
+
+            return True
+
+        except Exception as e:
+            print(f"[Sheets] Budget error: {e}")
+            return False
+
+    # Development: in-memory store
+    # Check if exists and update
+    for i, b in enumerate(_budgets_store):
+        if b["Category"].lower() == category.lower():
+            _budgets_store[i] = budget
+            print(f"[Sheets-Dev] Updated budget: {category} - ${monthly_budget}")
+            return True
+
+    _budgets_store.append(budget)
+    print(f"[Sheets-Dev] Created budget: {category} - ${monthly_budget}")
+    return True
+
+
+def get_budgets() -> list[dict]:
+    """
+    Fetch all budgets from the Budgets sheet.
+
+    Returns:
+        List of budget dictionaries with Category, Monthly_Budget, Alert_Threshold
+    """
+    budgets = []
+
+    if _USE_REAL_SHEETS and _SPREADSHEET_ID:
+        try:
+            service = _get_sheets_service()
+            if not service:
+                return []
+
+            result = service.spreadsheets().values().get(
+                spreadsheetId=_SPREADSHEET_ID,
+                range=f"{BUDGETS_SHEET}!A2:C"
+            ).execute()
+
+            rows = result.get('values', [])
+            for row in rows:
+                while len(row) < 3:
+                    row.append('')
+
+                budgets.append({
+                    "Category": row[0],
+                    "Monthly_Budget": row[1],
+                    "Alert_Threshold": row[2] or "80",
+                })
+
+        except Exception as e:
+            print(f"[Sheets] Error fetching budgets: {e}")
+            return []
+    else:
+        budgets = list(_budgets_store)
+
+    return budgets
+
+
+def delete_budget(category: str) -> bool:
+    """
+    Delete a budget for a category.
+
+    Args:
+        category: Category to delete budget for
+
+    Returns:
+        True if successful
+    """
+    if _USE_REAL_SHEETS and _SPREADSHEET_ID:
+        try:
+            service = _get_sheets_service()
+            if not service:
+                return False
+
+            # Find the row
+            result = service.spreadsheets().values().get(
+                spreadsheetId=_SPREADSHEET_ID,
+                range=f"{BUDGETS_SHEET}!A2:A"
+            ).execute()
+
+            rows = result.get('values', [])
+            row_index = None
+            for i, row in enumerate(rows):
+                if row and row[0].lower() == category.lower():
+                    row_index = i + 2
+                    break
+
+            if row_index:
+                # Clear the row
+                service.spreadsheets().values().clear(
+                    spreadsheetId=_SPREADSHEET_ID,
+                    range=f"{BUDGETS_SHEET}!A{row_index}:C{row_index}"
+                ).execute()
+                print(f"[Sheets] Deleted budget for {category}")
+                return True
+
+            return False
+
+        except Exception as e:
+            print(f"[Sheets] Delete budget error: {e}")
+            return False
+
+    # Development: in-memory
+    global _budgets_store
+    original_len = len(_budgets_store)
+    _budgets_store = [b for b in _budgets_store if b["Category"].lower() != category.lower()]
+    return len(_budgets_store) < original_len
+
+
+def get_budgets_store() -> list[dict]:
+    """Get the in-memory budgets store (for testing)."""
+    return _budgets_store
+
+
+def clear_budgets_store() -> None:
+    """Clear the in-memory budgets store (for testing)."""
+    global _budgets_store
+    _budgets_store = []
+
+
+# =============================================================================
+# Tax Categorization (Phase F)
+# =============================================================================
+
+def update_transaction_tags(
+    date: str,
+    amount: float,
+    new_tags: str
+) -> bool:
+    """
+    Update a transaction's Tags column.
+
+    Finds a transaction by date and amount, then updates its Tags field.
+    The new_tags value replaces any existing tags.
+
+    Args:
+        date: Transaction date (YYYY-MM-DD)
+        amount: Transaction amount (for identification)
+        new_tags: Comma-separated tags to set (replaces existing)
+
+    Returns:
+        True if update successful, False otherwise
+    """
+    global _transactions_store
+
+    print(f"[Sheets] Updating transaction tags: {date} ${amount} -> tags='{new_tags}'")
+
+    if not _USE_REAL_SHEETS:
+        # Update in-memory store
+        for tx in _transactions_store:
+            tx_date = tx.get("Date", "")[:10] if tx.get("Date") else ""
+            try:
+                tx_amount = float(tx.get("Amount", 0))
+            except (ValueError, TypeError):
+                tx_amount = 0.0
+
+            if tx_date == date and abs(tx_amount - amount) < 0.01:
+                tx["Tags"] = new_tags
+                print(f"[Sheets] Updated in-memory transaction tags: {tx.get('Description')}")
+                return True
+        print(f"[Sheets] Transaction not found in store for tags update")
+        return False
+
+    # Production: Update in Google Sheets
+    try:
+        service = _get_sheets_service()
+        if not service:
+            return False
+
+        # Find the row with this transaction
+        result = service.spreadsheets().values().get(
+            spreadsheetId=_SPREADSHEET_ID,
+            range=f"{TRANSACTIONS_SHEET}!A:J"
+        ).execute()
+
+        rows = result.get("values", [])
+
+        for i, row in enumerate(rows[1:], start=2):  # Skip header, start at row 2
+            if len(row) >= 3:
+                row_date = row[0][:10] if len(row) > 0 and row[0] else ""
+                try:
+                    row_amount = float(row[2]) if len(row) > 2 and row[2] else 0
+                except (ValueError, TypeError):
+                    row_amount = 0.0
+
+                if row_date == date and abs(row_amount - amount) < 0.01:
+                    # Update column G (Tags) - column index 7 in 1-based
+                    update_range = f"{TRANSACTIONS_SHEET}!G{i}"
+                    update_values = [[new_tags]]
+
+                    service.spreadsheets().values().update(
+                        spreadsheetId=_SPREADSHEET_ID,
+                        range=update_range,
+                        valueInputOption="RAW",
+                        body={"values": update_values}
+                    ).execute()
+
+                    print(f"[Sheets] Updated transaction tags row {i}")
+                    return True
+
+        print(f"[Sheets] Transaction not found in sheet for tags update")
+        return False
+
+    except Exception as e:
+        print(f"[Sheets] Update tags error: {e}")
         return False

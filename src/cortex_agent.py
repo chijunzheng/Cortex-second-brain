@@ -1185,6 +1185,1070 @@ If you cannot read the PDF clearly, provide your best interpretation."""
         return {"error": f"Failed to process PDF: {str(e)}"}
 
 
+def process_credit_card_statement(
+    pdf_bytes: bytes,
+    account_name: str = "Credit Card",
+    filename: str = "statement.pdf"
+) -> dict:
+    """
+    Process a credit card statement PDF and extract all transactions.
+
+    Uses Gemini Vision to parse the statement and extract individual transactions,
+    then saves each to the unified Transactions sheet.
+
+    Args:
+        pdf_bytes: Raw PDF file content
+        account_name: Name of the credit card account (e.g., "Chase", "Amex")
+        filename: Original filename for storage
+
+    Returns:
+        dict with transaction count, total, category breakdown, and any matches
+    """
+    from .cloud_storage import upload_file
+    from .sheets_sync import append_transaction, get_transactions
+
+    print(f"[CC Statement] Processing {account_name} statement ({len(pdf_bytes)} bytes)")
+
+    # Upload to Cloud Storage
+    gcs_uri = upload_file(
+        file_bytes=pdf_bytes,
+        filename=filename,
+        content_type="application/pdf",
+        user_id="statements"
+    )
+    print(f"[CC Statement] Uploaded to: {gcs_uri}")
+
+    # Prepare Gemini prompt for transaction extraction
+    extraction_prompt = """Extract ALL transactions from this credit card statement.
+
+Return a JSON object with this exact structure:
+{
+    "statement_period": {
+        "start_date": "YYYY-MM-DD",
+        "end_date": "YYYY-MM-DD"
+    },
+    "account_info": {
+        "last_4_digits": "1234",
+        "total_balance": 1234.56,
+        "minimum_payment": 25.00,
+        "due_date": "YYYY-MM-DD"
+    },
+    "transactions": [
+        {
+            "date": "YYYY-MM-DD",
+            "description": "MERCHANT NAME - cleaned up, no extra codes",
+            "amount": 123.45,
+            "category": "one of: Food & Dining, Groceries, Transportation, Shopping, Entertainment, Bills & Utilities, Healthcare, Travel, Subscriptions, Gas, Other"
+        }
+    ]
+}
+
+IMPORTANT:
+- Include EVERY transaction, don't skip any
+- Amounts should be POSITIVE for charges, NEGATIVE for credits/payments
+- Clean up merchant names (remove transaction codes, abbreviations)
+- Use your best judgment for categories based on merchant name
+- Dates should be in YYYY-MM-DD format
+- Return ONLY the JSON, no markdown formatting"""
+
+    try:
+        # Call Gemini with the PDF
+        model = genai.GenerativeModel("gemini-2.0-flash")
+        response = model.generate_content([
+            extraction_prompt,
+            {"mime_type": "application/pdf", "data": pdf_bytes}
+        ])
+
+        response_text = response.text.strip()
+        # Clean up markdown code blocks if present
+        if response_text.startswith("```"):
+            response_text = response_text.split("```")[1]
+            if response_text.startswith("json"):
+                response_text = response_text[4:]
+            response_text = response_text.strip()
+
+        result = json.loads(response_text)
+        transactions = result.get("transactions", [])
+        statement_period = result.get("statement_period", {})
+        account_info = result.get("account_info", {})
+
+        print(f"[CC Statement] Extracted {len(transactions)} transactions")
+
+        # Track results
+        saved_count = 0
+        total_charges = 0.0
+        total_credits = 0.0
+        categories = {}
+        duplicates_found = 0
+        receipts_matched = 0
+
+        # Get existing transactions to check for duplicates
+        existing = get_transactions(
+            start_date=statement_period.get("start_date"),
+            end_date=statement_period.get("end_date")
+        )
+        existing_set = set()
+        for tx in existing:
+            # Create a key for duplicate detection: date + amount
+            key = f"{tx.get('date')}|{tx.get('amount')}"
+            existing_set.add(key)
+
+        # Process each transaction
+        for tx in transactions:
+            tx_date = tx.get("date", "")
+            tx_desc = tx.get("description", "Unknown")
+            tx_amount = float(tx.get("amount", 0))
+            tx_category = tx.get("category", "Other")
+
+            # Check for duplicates
+            dup_key = f"{tx_date}|{tx_amount}"
+            if dup_key in existing_set:
+                duplicates_found += 1
+                print(f"[CC Statement] Skipping duplicate: {tx_date} ${tx_amount} {tx_desc[:30]}")
+                continue
+
+            # Track totals
+            if tx_amount >= 0:
+                total_charges += tx_amount
+            else:
+                total_credits += abs(tx_amount)
+
+            # Track categories
+            categories[tx_category] = categories.get(tx_category, 0) + abs(tx_amount)
+
+            # Try to match with existing receipts
+            matched = False
+            receipt_link = ""
+            matching_receipt = find_matching_receipt(tx_date, tx_amount, tx_desc)
+            if matching_receipt:
+                matched = True
+                receipt_link = f"receipt:{matching_receipt.get('id', '')}"
+                receipts_matched += 1
+                print(f"[CC Statement] Matched to receipt: {matching_receipt.get('description')}")
+
+            # Save to Transactions sheet
+            append_transaction(
+                date=tx_date,
+                description=tx_desc,
+                amount=tx_amount,
+                category=tx_category,
+                source="CC",
+                account=account_name,
+                tags="",
+                receipt_link=receipt_link,
+                matched=matched,
+                notes=f"From {account_name} statement"
+            )
+            saved_count += 1
+            existing_set.add(dup_key)  # Prevent duplicates within same statement
+
+        # Sort categories by amount
+        sorted_categories = sorted(
+            categories.items(),
+            key=lambda x: x[1],
+            reverse=True
+        )
+
+        return {
+            "type": "credit_card_statement",
+            "message": f"Processed {account_name} statement: {saved_count} transactions saved",
+            "account": account_name,
+            "statement_period": statement_period,
+            "account_info": account_info,
+            "transactions_found": len(transactions),
+            "transactions_saved": saved_count,
+            "duplicates_skipped": duplicates_found,
+            "receipts_matched": receipts_matched,
+            "total_charges": round(total_charges, 2),
+            "total_credits": round(total_credits, 2),
+            "net_total": round(total_charges - total_credits, 2),
+            "categories": sorted_categories,
+            "gcs_uri": gcs_uri
+        }
+
+    except json.JSONDecodeError as e:
+        print(f"[CC Statement] JSON parse error: {e}")
+        return {"error": f"Could not parse statement: {str(e)}"}
+    except Exception as e:
+        print(f"[CC Statement] Error: {e}")
+        import traceback
+        traceback.print_exc()
+        return {"error": f"Failed to process statement: {str(e)}"}
+
+
+def process_bank_statement(
+    pdf_bytes: bytes,
+    account_name: str = "Bank Account",
+    filename: str = "statement.pdf"
+) -> dict:
+    """
+    Process a bank statement PDF and extract all transactions.
+
+    Similar to credit card statements but also handles:
+    - Income detection (deposits, direct deposits)
+    - Transfer detection (between own accounts)
+    - Check deposits and withdrawals
+    - ATM transactions
+
+    Args:
+        pdf_bytes: Raw PDF file content
+        account_name: Name of the bank account (e.g., "Chase Checking")
+        filename: Original filename for storage
+
+    Returns:
+        dict with transaction count, totals, income vs expenses breakdown
+    """
+    from .cloud_storage import upload_file
+    from .sheets_sync import append_transaction, get_transactions
+
+    print(f"[Bank Statement] Processing {account_name} statement ({len(pdf_bytes)} bytes)")
+
+    # Upload to Cloud Storage
+    gcs_uri = upload_file(
+        file_bytes=pdf_bytes,
+        filename=filename,
+        content_type="application/pdf",
+        user_id="statements"
+    )
+    print(f"[Bank Statement] Uploaded to: {gcs_uri}")
+
+    # Prepare Gemini prompt for bank statement extraction
+    extraction_prompt = """Extract ALL transactions from this bank statement.
+
+Return a JSON object with this exact structure:
+{
+    "statement_period": {
+        "start_date": "YYYY-MM-DD",
+        "end_date": "YYYY-MM-DD"
+    },
+    "account_info": {
+        "account_type": "Checking or Savings",
+        "last_4_digits": "1234",
+        "beginning_balance": 1234.56,
+        "ending_balance": 2345.67
+    },
+    "transactions": [
+        {
+            "date": "YYYY-MM-DD",
+            "description": "Clean description of transaction",
+            "amount": 123.45,
+            "transaction_type": "one of: deposit, withdrawal, transfer, check, atm, fee, interest, direct_deposit, payment",
+            "category": "one of: Income, Transfer, Food & Dining, Groceries, Transportation, Shopping, Entertainment, Bills & Utilities, Healthcare, Travel, Subscriptions, Gas, ATM, Fees, Other"
+        }
+    ]
+}
+
+IMPORTANT:
+- Include EVERY transaction
+- POSITIVE amounts for deposits/credits (money IN)
+- NEGATIVE amounts for withdrawals/debits (money OUT)
+- Identify direct deposits as income
+- Identify Zelle/Venmo/transfers between accounts
+- Dates should be in YYYY-MM-DD format
+- Return ONLY the JSON, no markdown formatting"""
+
+    try:
+        # Call Gemini with the PDF
+        model = genai.GenerativeModel("gemini-2.0-flash")
+        response = model.generate_content([
+            extraction_prompt,
+            {"mime_type": "application/pdf", "data": pdf_bytes}
+        ])
+
+        response_text = response.text.strip()
+        # Clean up markdown code blocks if present
+        if response_text.startswith("```"):
+            response_text = response_text.split("```")[1]
+            if response_text.startswith("json"):
+                response_text = response_text[4:]
+            response_text = response_text.strip()
+
+        result = json.loads(response_text)
+        transactions = result.get("transactions", [])
+        statement_period = result.get("statement_period", {})
+        account_info = result.get("account_info", {})
+
+        print(f"[Bank Statement] Extracted {len(transactions)} transactions")
+
+        # Track results
+        saved_count = 0
+        total_income = 0.0
+        total_expenses = 0.0
+        total_transfers = 0.0
+        categories = {}
+        duplicates_found = 0
+        receipts_matched = 0
+
+        # Get existing transactions to check for duplicates
+        existing = get_transactions(
+            start_date=statement_period.get("start_date"),
+            end_date=statement_period.get("end_date")
+        )
+        existing_set = set()
+        for tx in existing:
+            key = f"{tx.get('date')}|{tx.get('amount')}"
+            existing_set.add(key)
+
+        # Process each transaction
+        for tx in transactions:
+            tx_date = tx.get("date", "")
+            tx_desc = tx.get("description", "Unknown")
+            tx_amount = float(tx.get("amount", 0))
+            tx_type = tx.get("transaction_type", "")
+            tx_category = tx.get("category", "Other")
+
+            # Check for duplicates
+            dup_key = f"{tx_date}|{tx_amount}"
+            if dup_key in existing_set:
+                duplicates_found += 1
+                print(f"[Bank Statement] Skipping duplicate: {tx_date} ${tx_amount} {tx_desc[:30]}")
+                continue
+
+            # Track totals by type
+            if tx_type == "transfer" or tx_category == "Transfer":
+                total_transfers += abs(tx_amount)
+            elif tx_amount > 0:
+                total_income += tx_amount
+            else:
+                total_expenses += abs(tx_amount)
+
+            # Track categories (exclude transfers from category totals)
+            if tx_category != "Transfer":
+                categories[tx_category] = categories.get(tx_category, 0) + abs(tx_amount)
+
+            # Add tags based on transaction type
+            tags = []
+            if tx_type in ("direct_deposit", "deposit") and tx_amount > 0:
+                tags.append("income")
+            if tx_type == "transfer":
+                tags.append("transfer")
+
+            # Try to match with existing receipts
+            matched = False
+            receipt_link = ""
+            matching_receipt = find_matching_receipt(tx_date, tx_amount, tx_desc)
+            if matching_receipt:
+                matched = True
+                receipt_link = f"receipt:{matching_receipt.get('id', '')}"
+                receipts_matched += 1
+                print(f"[Bank Statement] Matched to receipt: {matching_receipt.get('description')}")
+
+            # Save to Transactions sheet
+            append_transaction(
+                date=tx_date,
+                description=tx_desc,
+                amount=tx_amount,
+                category=tx_category,
+                source="Bank",
+                account=account_name,
+                tags=",".join(tags),
+                receipt_link=receipt_link,
+                matched=matched,
+                notes=f"From {account_name} statement"
+            )
+            saved_count += 1
+            existing_set.add(dup_key)
+
+        # Sort categories by amount
+        sorted_categories = sorted(
+            categories.items(),
+            key=lambda x: x[1],
+            reverse=True
+        )
+
+        return {
+            "type": "bank_statement",
+            "message": f"Processed {account_name} statement: {saved_count} transactions saved",
+            "account": account_name,
+            "statement_period": statement_period,
+            "account_info": account_info,
+            "transactions_found": len(transactions),
+            "transactions_saved": saved_count,
+            "duplicates_skipped": duplicates_found,
+            "receipts_matched": receipts_matched,
+            "total_income": round(total_income, 2),
+            "total_expenses": round(total_expenses, 2),
+            "total_transfers": round(total_transfers, 2),
+            "net_cashflow": round(total_income - total_expenses, 2),
+            "categories": sorted_categories,
+            "gcs_uri": gcs_uri
+        }
+
+    except json.JSONDecodeError as e:
+        print(f"[Bank Statement] JSON parse error: {e}")
+        return {"error": f"Could not parse statement: {str(e)}"}
+    except Exception as e:
+        print(f"[Bank Statement] Error: {e}")
+        import traceback
+        traceback.print_exc()
+        return {"error": f"Failed to process statement: {str(e)}"}
+
+
+def _fuzzy_match_score(s1: str, s2: str) -> float:
+    """
+    Calculate similarity score between two strings (0.0 to 1.0).
+
+    Uses a simple character-based approach suitable for merchant name matching.
+    """
+    if not s1 or not s2:
+        return 0.0
+
+    s1 = s1.lower().strip()
+    s2 = s2.lower().strip()
+
+    if s1 == s2:
+        return 1.0
+
+    # Remove common noise words
+    noise = ["inc", "llc", "corp", "the", "co", "#", "*"]
+    for word in noise:
+        s1 = s1.replace(word, "")
+        s2 = s2.replace(word, "")
+
+    s1 = " ".join(s1.split())  # Normalize whitespace
+    s2 = " ".join(s2.split())
+
+    if s1 == s2:
+        return 1.0
+
+    # Check if one contains the other
+    if s1 in s2 or s2 in s1:
+        return 0.85
+
+    # Character-based similarity (Jaccard on character pairs)
+    def get_pairs(s):
+        return set(s[i:i+2] for i in range(len(s) - 1)) if len(s) > 1 else {s}
+
+    pairs1 = get_pairs(s1)
+    pairs2 = get_pairs(s2)
+
+    if not pairs1 or not pairs2:
+        return 0.0
+
+    intersection = len(pairs1 & pairs2)
+    union = len(pairs1 | pairs2)
+
+    return intersection / union if union > 0 else 0.0
+
+
+def find_matching_receipt(
+    date: str,
+    amount: float,
+    description: str
+) -> dict | None:
+    """
+    Find a receipt that matches a credit card or bank transaction.
+
+    Uses fuzzy matching to account for:
+    - Date differences (pending transactions can take 1-3 days)
+    - Amount variations (tips added after authorization)
+    - Merchant name variations (shortened names on statements)
+
+    Args:
+        date: Transaction date (YYYY-MM-DD)
+        amount: Transaction amount
+        description: Merchant/transaction description
+
+    Returns:
+        Matching receipt dict with id and match_score, or None
+    """
+    from datetime import datetime, timedelta
+    from .sheets_sync import get_transactions
+
+    print(f"[Match] Looking for receipt matching: {date} ${amount} {description[:30]}")
+
+    try:
+        # Parse transaction date
+        tx_date = datetime.strptime(date, "%Y-%m-%d")
+
+        # Search for receipts within date range (±3 days)
+        start_date = (tx_date - timedelta(days=3)).strftime("%Y-%m-%d")
+        end_date = (tx_date + timedelta(days=3)).strftime("%Y-%m-%d")
+
+        # Get existing receipts (source=Receipt)
+        receipts = get_transactions(
+            start_date=start_date,
+            end_date=end_date,
+            source="Receipt"
+        )
+
+        if not receipts:
+            print(f"[Match] No receipts found in date range")
+            return None
+
+        best_match = None
+        best_score = 0.0
+
+        for receipt in receipts:
+            # Skip if already matched
+            if receipt.get("matched"):
+                continue
+
+            # Amount matching (within $0.50 for tips)
+            receipt_amount = abs(float(receipt.get("amount", 0)))
+            tx_amount = abs(amount)
+            amount_diff = abs(receipt_amount - tx_amount)
+
+            if amount_diff > 0.50:
+                continue  # Amount too different
+
+            # Date matching (calculate days difference)
+            try:
+                receipt_date = datetime.strptime(receipt.get("date", ""), "%Y-%m-%d")
+                days_diff = abs((tx_date - receipt_date).days)
+            except ValueError:
+                days_diff = 99  # Invalid date
+
+            if days_diff > 3:
+                continue  # Date too far
+
+            # Merchant name matching
+            receipt_desc = receipt.get("description", "")
+            name_score = _fuzzy_match_score(description, receipt_desc)
+
+            if name_score < 0.5:
+                continue  # Names too different
+
+            # Calculate overall match score
+            # Weight: 40% name, 30% amount, 30% date
+            amount_score = 1.0 - (amount_diff / 0.50) if amount_diff <= 0.50 else 0
+            date_score = 1.0 - (days_diff / 3.0)
+
+            overall_score = (name_score * 0.4) + (amount_score * 0.3) + (date_score * 0.3)
+
+            if overall_score > best_score and overall_score >= 0.7:
+                best_score = overall_score
+                best_match = {
+                    "id": receipt.get("id"),
+                    "date": receipt.get("date"),
+                    "description": receipt_desc,
+                    "amount": receipt_amount,
+                    "match_score": round(overall_score, 2)
+                }
+
+        if best_match:
+            print(f"[Match] Found match: {best_match['description']} (score: {best_match['match_score']})")
+        else:
+            print(f"[Match] No matching receipt found")
+
+        return best_match
+
+    except Exception as e:
+        print(f"[Match] Error finding receipt: {e}")
+        return None
+
+
+def link_receipt_to_transaction(
+    transaction_date: str,
+    transaction_amount: float,
+    receipt_id: str,
+    receipt_link: str = ""
+) -> bool:
+    """
+    Link a receipt to a transaction by updating the Matched column.
+
+    Args:
+        transaction_date: Date of the transaction
+        transaction_amount: Amount of the transaction
+        receipt_id: ID of the matching receipt
+        receipt_link: Optional GCS URI or link to the receipt
+
+    Returns:
+        True if linking succeeded
+    """
+    from .sheets_sync import update_transaction_matched
+
+    print(f"[Link] Linking receipt {receipt_id} to transaction {transaction_date} ${transaction_amount}")
+
+    try:
+        # Update the transaction as matched
+        success = update_transaction_matched(
+            date=transaction_date,
+            amount=transaction_amount,
+            matched=True,
+            receipt_link=receipt_link or f"receipt:{receipt_id}"
+        )
+
+        if success:
+            print(f"[Link] Successfully linked: Receipt {receipt_id} <-> Transaction {transaction_date}")
+        else:
+            print(f"[Link] Could not find transaction to link")
+
+        return success
+    except Exception as e:
+        print(f"[Link] Error linking: {e}")
+        return False
+
+
+# =============================================================================
+# Phase D: Budget Tracking with Alerts
+# =============================================================================
+
+def check_budget_status(category: str | None = None) -> dict:
+    """
+    Check budget status for one or all categories.
+
+    Calculates current spending against budget limits and returns status
+    information including amount spent, remaining budget, and alert status.
+
+    Args:
+        category: Optional category to check. If None, checks all categories.
+
+    Returns:
+        dict with:
+            - status: "ok", "warning", or "exceeded"
+            - budgets: list of budget status objects with:
+                - category: budget category name
+                - budget: monthly budget amount
+                - spent: amount spent this month
+                - remaining: budget minus spent
+                - percent_used: percentage of budget used (0-100+)
+                - status: "ok", "warning", or "exceeded"
+    """
+    from .sheets_sync import get_budgets, get_transactions
+
+    print(f"[Budget] Checking budget status for: {category or 'all categories'}")
+
+    # Get current month date range
+    today = datetime.now(EST)
+    month_start = today.replace(day=1).strftime("%Y-%m-%d")
+    month_end = today.strftime("%Y-%m-%d")
+
+    # Fetch budgets and transactions
+    budgets = get_budgets()
+    transactions = get_transactions(start_date=month_start, end_date=month_end)
+
+    print(f"[Budget] Found {len(budgets)} budgets and {len(transactions)} transactions this month")
+
+    if not budgets:
+        return {
+            "status": "ok",
+            "message": "No budgets configured",
+            "budgets": []
+        }
+
+    # Calculate spending per category from transactions
+    # Note: Amounts should be negative for expenses; we use abs() for comparison
+    spending_by_category: dict[str, float] = {}
+    for tx in transactions:
+        tx_category = tx.get("Category", "Other")
+        try:
+            tx_amount = abs(float(tx.get("Amount", 0)))
+        except (ValueError, TypeError):
+            tx_amount = 0.0
+        spending_by_category[tx_category] = spending_by_category.get(tx_category, 0.0) + tx_amount
+
+    # Build budget status list
+    budget_statuses = []
+    overall_status = "ok"
+
+    for budget in budgets:
+        budget_category = budget.get("Category", "")
+
+        # Skip if filtering by category and this isn't the one
+        if category and budget_category.lower() != category.lower():
+            continue
+
+        try:
+            monthly_budget = float(budget.get("Monthly_Budget", 0))
+        except (ValueError, TypeError):
+            monthly_budget = 0.0
+
+        try:
+            alert_threshold = int(budget.get("Alert_Threshold", 80))
+        except (ValueError, TypeError):
+            alert_threshold = 80
+
+        # Get spending for this category (case-insensitive match)
+        spent = 0.0
+        for cat_name, cat_spending in spending_by_category.items():
+            if cat_name.lower() == budget_category.lower():
+                spent = cat_spending
+                break
+
+        # Calculate metrics
+        remaining = monthly_budget - spent
+        percent_used = (spent / monthly_budget * 100) if monthly_budget > 0 else 0.0
+
+        # Determine status
+        if percent_used >= 100:
+            status = "exceeded"
+            overall_status = "exceeded"
+        elif percent_used >= alert_threshold:
+            status = "warning"
+            if overall_status != "exceeded":
+                overall_status = "warning"
+        else:
+            status = "ok"
+
+        budget_statuses.append({
+            "category": budget_category,
+            "budget": monthly_budget,
+            "spent": round(spent, 2),
+            "remaining": round(remaining, 2),
+            "percent_used": round(percent_used, 1),
+            "status": status,
+            "alert_threshold": alert_threshold,
+        })
+
+    # If filtering by category and no match found, return empty
+    if category and not budget_statuses:
+        return {
+            "status": "ok",
+            "message": f"No budget found for category: {category}",
+            "budgets": []
+        }
+
+    return {
+        "status": overall_status,
+        "period": f"{month_start} to {month_end}",
+        "budgets": budget_statuses,
+    }
+
+
+def get_budget_alerts() -> list[dict]:
+    """
+    Get categories that have exceeded their alert threshold.
+
+    Checks all configured budgets and returns those where spending
+    has reached or exceeded the alert threshold percentage.
+
+    Returns:
+        List of alert dictionaries with:
+            - category: budget category name
+            - budget: monthly budget amount
+            - spent: amount spent this month
+            - percent_used: percentage of budget used
+            - status: "warning" or "exceeded"
+            - message: human-readable alert message
+    """
+    print("[Budget] Checking for budget alerts")
+
+    # Use check_budget_status to get all budget statuses
+    budget_result = check_budget_status()
+    all_budgets = budget_result.get("budgets", [])
+
+    # Filter to only those at or above alert threshold
+    alerts = []
+    for budget in all_budgets:
+        status = budget.get("status", "ok")
+        if status in ("warning", "exceeded"):
+            # Build human-readable message
+            category = budget.get("category", "Unknown")
+            percent = budget.get("percent_used", 0)
+            spent = budget.get("spent", 0)
+            budget_amount = budget.get("budget", 0)
+            remaining = budget.get("remaining", 0)
+
+            if status == "exceeded":
+                message = (
+                    f"{category}: OVER BUDGET - Spent ${spent:.2f} of ${budget_amount:.2f} "
+                    f"({percent:.0f}%). Over by ${abs(remaining):.2f}"
+                )
+            else:
+                message = (
+                    f"{category}: Warning - Spent ${spent:.2f} of ${budget_amount:.2f} "
+                    f"({percent:.0f}%). Only ${remaining:.2f} remaining"
+                )
+
+            alerts.append({
+                "category": category,
+                "budget": budget_amount,
+                "spent": spent,
+                "percent_used": percent,
+                "status": status,
+                "message": message,
+            })
+
+    print(f"[Budget] Found {len(alerts)} budget alerts")
+    return alerts
+
+
+# =============================================================================
+# Phase E: Recurring Transaction Detection
+# =============================================================================
+
+def detect_recurring_transactions() -> list[dict]:
+    """
+    Detect recurring transactions (subscriptions, bills) from transaction history.
+
+    Analyzes the last 3 months of transactions to identify patterns:
+    - Groups transactions by merchant name using fuzzy matching
+    - Identifies monthly patterns (transactions 28-32 days apart)
+    - Checks for similar amounts (within 10% variance)
+
+    Returns:
+        List of detected recurring transactions, each with:
+            - merchant: Merchant/payee name
+            - amount: Average transaction amount
+            - frequency: Detected frequency ('monthly', 'weekly', etc.)
+            - next_expected: Estimated next transaction date (YYYY-MM-DD)
+            - annual_cost: Projected annual cost
+            - occurrences: Number of occurrences found
+            - confidence: Detection confidence (0.0 to 1.0)
+            - transactions: List of matching transaction dates and amounts
+    """
+    from datetime import datetime, timedelta
+    from .sheets_sync import get_transactions
+
+    print("[Recurring] Detecting recurring transactions from last 3 months")
+
+    # Get last 3 months of transactions
+    today = datetime.now(EST)
+    start_date = (today - timedelta(days=90)).strftime("%Y-%m-%d")
+    end_date = today.strftime("%Y-%m-%d")
+
+    try:
+        transactions = get_transactions(start_date=start_date, end_date=end_date)
+    except Exception as e:
+        print(f"[Recurring] Error fetching transactions: {e}")
+        return []
+
+    if not transactions:
+        print("[Recurring] No transactions found in the last 3 months")
+        return []
+
+    print(f"[Recurring] Analyzing {len(transactions)} transactions")
+
+    # Group transactions by merchant using fuzzy matching
+    merchant_groups: dict[str, list[dict]] = {}
+
+    for tx in transactions:
+        description = tx.get("Description", "").strip()
+        if not description:
+            continue
+
+        # Parse amount (handle string formats like "$45.67" or "-45.67")
+        amount_str = tx.get("Amount", "0")
+        try:
+            amount = abs(float(str(amount_str).replace("$", "").replace(",", "")))
+        except (ValueError, TypeError):
+            continue
+
+        if amount <= 0:
+            continue
+
+        # Parse date
+        date_str = tx.get("Date", "")[:10] if tx.get("Date") else ""
+        if not date_str:
+            continue
+
+        tx_data = {
+            "date": date_str,
+            "amount": amount,
+            "description": description
+        }
+
+        # Find matching merchant group or create new one
+        matched_group = None
+        for group_name in merchant_groups:
+            score = _fuzzy_match_score(description, group_name)
+            if score >= 0.7:  # 70% similarity threshold for grouping
+                matched_group = group_name
+                break
+
+        if matched_group:
+            merchant_groups[matched_group].append(tx_data)
+        else:
+            merchant_groups[description] = [tx_data]
+
+    # Analyze each merchant group for recurring patterns
+    recurring_transactions = []
+
+    for merchant, txs in merchant_groups.items():
+        # Need at least 2 transactions to detect a pattern
+        if len(txs) < 2:
+            continue
+
+        # Sort by date
+        txs.sort(key=lambda x: x["date"])
+
+        # Calculate average amount and check variance
+        amounts = [t["amount"] for t in txs]
+        avg_amount = sum(amounts) / len(amounts)
+        max_amount = max(amounts)
+        min_amount = min(amounts)
+
+        # Check if amounts are within 10% variance
+        if avg_amount > 0:
+            variance = (max_amount - min_amount) / avg_amount
+            if variance > 0.10:  # More than 10% variance
+                continue
+
+        # Calculate intervals between transactions
+        dates = [datetime.strptime(t["date"], "%Y-%m-%d") for t in txs]
+        intervals = []
+        for i in range(1, len(dates)):
+            interval = (dates[i] - dates[i-1]).days
+            intervals.append(interval)
+
+        if not intervals:
+            continue
+
+        avg_interval = sum(intervals) / len(intervals)
+
+        # Detect frequency pattern
+        frequency = None
+        confidence = 0.0
+
+        if 28 <= avg_interval <= 32:
+            # Monthly pattern (28-32 days apart)
+            frequency = "monthly"
+            # Higher confidence if interval variance is low
+            interval_variance = max(intervals) - min(intervals) if len(intervals) > 1 else 0
+            confidence = 1.0 - (interval_variance / 10.0)  # Lower variance = higher confidence
+            confidence = max(0.5, min(1.0, confidence))
+        elif 6 <= avg_interval <= 8:
+            # Weekly pattern
+            frequency = "weekly"
+            interval_variance = max(intervals) - min(intervals) if len(intervals) > 1 else 0
+            confidence = 1.0 - (interval_variance / 3.0)
+            confidence = max(0.5, min(1.0, confidence))
+        elif 13 <= avg_interval <= 15:
+            # Bi-weekly pattern
+            frequency = "bi-weekly"
+            interval_variance = max(intervals) - min(intervals) if len(intervals) > 1 else 0
+            confidence = 1.0 - (interval_variance / 5.0)
+            confidence = max(0.5, min(1.0, confidence))
+        elif 88 <= avg_interval <= 95:
+            # Quarterly pattern
+            frequency = "quarterly"
+            confidence = 0.7 if len(txs) >= 2 else 0.5
+        elif 360 <= avg_interval <= 370:
+            # Annual pattern
+            frequency = "annual"
+            confidence = 0.6  # Lower confidence for annual (need more data)
+
+        if not frequency:
+            continue
+
+        # Calculate next expected date
+        last_date = dates[-1]
+        if frequency == "monthly":
+            next_expected = last_date + timedelta(days=30)
+        elif frequency == "weekly":
+            next_expected = last_date + timedelta(days=7)
+        elif frequency == "bi-weekly":
+            next_expected = last_date + timedelta(days=14)
+        elif frequency == "quarterly":
+            next_expected = last_date + timedelta(days=91)
+        elif frequency == "annual":
+            next_expected = last_date + timedelta(days=365)
+        else:
+            next_expected = last_date + timedelta(days=int(avg_interval))
+
+        # Calculate annual cost
+        if frequency == "monthly":
+            annual_cost = avg_amount * 12
+        elif frequency == "weekly":
+            annual_cost = avg_amount * 52
+        elif frequency == "bi-weekly":
+            annual_cost = avg_amount * 26
+        elif frequency == "quarterly":
+            annual_cost = avg_amount * 4
+        elif frequency == "annual":
+            annual_cost = avg_amount
+        else:
+            annual_cost = avg_amount * (365 / avg_interval)
+
+        recurring_transactions.append({
+            "merchant": merchant,
+            "amount": round(avg_amount, 2),
+            "frequency": frequency,
+            "next_expected": next_expected.strftime("%Y-%m-%d"),
+            "annual_cost": round(annual_cost, 2),
+            "occurrences": len(txs),
+            "confidence": round(confidence, 2),
+            "transactions": [{"date": t["date"], "amount": t["amount"]} for t in txs]
+        })
+
+    # Sort by annual cost (highest first)
+    recurring_transactions.sort(key=lambda x: x["annual_cost"], reverse=True)
+
+    print(f"[Recurring] Detected {len(recurring_transactions)} recurring transactions")
+    return recurring_transactions
+
+
+def get_subscriptions() -> dict:
+    """
+    Get all detected recurring transactions (subscriptions) with cost analysis.
+
+    Provides a summary of all detected subscriptions including:
+    - Individual subscription details
+    - Total monthly and annual projected costs
+    - Breakdown by frequency type
+
+    Returns:
+        dict containing:
+            - subscriptions: List of detected recurring transactions
+            - total_monthly: Total monthly cost projection
+            - total_annual: Total annual cost projection
+            - by_frequency: Breakdown of costs by frequency type
+            - count: Number of subscriptions detected
+            - message: Human-readable summary
+    """
+    print("[Subscriptions] Getting subscription summary")
+
+    subscriptions = detect_recurring_transactions()
+
+    if not subscriptions:
+        return {
+            "message": "No recurring transactions detected",
+            "subscriptions": [],
+            "total_monthly": "$0.00",
+            "total_annual": "$0.00",
+            "by_frequency": {},
+            "count": 0
+        }
+
+    # Calculate totals
+    total_annual = sum(s["annual_cost"] for s in subscriptions)
+    total_monthly = total_annual / 12
+
+    # Group by frequency
+    by_frequency: dict[str, dict] = {}
+    for sub in subscriptions:
+        freq = sub["frequency"]
+        if freq not in by_frequency:
+            by_frequency[freq] = {
+                "count": 0,
+                "annual_cost": 0.0,
+                "subscriptions": []
+            }
+        by_frequency[freq]["count"] += 1
+        by_frequency[freq]["annual_cost"] += sub["annual_cost"]
+        by_frequency[freq]["subscriptions"].append(sub["merchant"])
+
+    # Format frequency breakdown
+    by_frequency_formatted = {}
+    for freq, data in by_frequency.items():
+        by_frequency_formatted[freq] = {
+            "count": data["count"],
+            "annual_cost": f"${data['annual_cost']:.2f}",
+            "subscriptions": data["subscriptions"]
+        }
+
+    # Generate summary message
+    message_parts = [f"Found {len(subscriptions)} recurring transaction(s):"]
+    for sub in subscriptions[:5]:  # Show top 5 in message
+        message_parts.append(
+            f"  - {sub['merchant']}: ${sub['amount']:.2f}/{sub['frequency']} "
+            f"(${sub['annual_cost']:.2f}/year)"
+        )
+    if len(subscriptions) > 5:
+        message_parts.append(f"  ... and {len(subscriptions) - 5} more")
+    message_parts.append(f"\nTotal: ${total_monthly:.2f}/month (${total_annual:.2f}/year)")
+
+    return {
+        "message": "\n".join(message_parts),
+        "subscriptions": subscriptions,
+        "total_monthly": f"${total_monthly:.2f}",
+        "total_annual": f"${total_annual:.2f}",
+        "by_frequency": by_frequency_formatted,
+        "count": len(subscriptions)
+    }
+
+
 def get_spending_analytics(period: str = "this_month") -> dict:
     """
     Get spending analytics from receipt data.
@@ -1451,6 +2515,467 @@ def _generate_spending_insight(summary: dict, period_label: str, start_date: str
         print(f"[Analytics] Could not generate comparison: {e}")
 
     return " ".join(insights) if insights else "Keep tracking receipts to get personalized insights!"
+
+
+# =============================================================================
+# Tax Categorization and Reports (Phase F)
+# =============================================================================
+
+# Valid tax categories for transaction tagging
+TAX_CATEGORIES = [
+    "tax:deductible",
+    "tax:business",
+    "tax:medical",
+    "tax:charity",
+    "tax:education"
+]
+
+
+def tag_transaction_for_tax(date: str, amount: float, tax_category: str) -> dict:
+    """
+    Tag a transaction with a tax category for tax reporting.
+
+    Validates the tax category and updates the transaction's Tags column
+    to include the specified tax tag. Preserves any existing non-tax tags.
+
+    Args:
+        date: Transaction date (YYYY-MM-DD format)
+        amount: Transaction amount (used to identify the specific transaction)
+        tax_category: Tax category to apply. Must be one of:
+            - "tax:deductible" - General tax-deductible expense
+            - "tax:business" - Business expense
+            - "tax:medical" - Medical expense
+            - "tax:charity" - Charitable donation
+            - "tax:education" - Education expense
+
+    Returns:
+        dict with success status and updated transaction details
+    """
+    print(f"[Tax] Tagging transaction: {date} ${amount} -> {tax_category}")
+
+    # Validate tax category
+    if tax_category not in TAX_CATEGORIES:
+        return {
+            "error": f"Invalid tax category: '{tax_category}'",
+            "valid_categories": TAX_CATEGORIES,
+            "success": False
+        }
+
+    try:
+        from .sheets_sync import get_transactions, update_transaction_tags
+
+        # Find the transaction to get its current tags
+        transactions = get_transactions(start_date=date, end_date=date)
+
+        target_tx = None
+        for tx in transactions:
+            try:
+                tx_amount = float(tx.get("Amount", 0))
+            except (ValueError, TypeError):
+                tx_amount = 0.0
+
+            if abs(tx_amount - amount) < 0.01:
+                target_tx = tx
+                break
+
+        if not target_tx:
+            return {
+                "error": f"Transaction not found: {date} ${amount:.2f}",
+                "success": False
+            }
+
+        # Get existing tags and merge with new tax category
+        existing_tags = target_tx.get("Tags", "") or ""
+        existing_tag_list = [t.strip() for t in existing_tags.split(",") if t.strip()]
+
+        # Remove any existing tax: tags to avoid duplicates
+        non_tax_tags = [t for t in existing_tag_list if not t.startswith("tax:")]
+
+        # Add the new tax category
+        new_tag_list = non_tax_tags + [tax_category]
+        new_tags = ", ".join(new_tag_list)
+
+        # Update the transaction
+        success = update_transaction_tags(date=date, amount=amount, new_tags=new_tags)
+
+        if success:
+            return {
+                "message": f"Transaction tagged as {tax_category}",
+                "date": date,
+                "amount": f"${amount:.2f}",
+                "description": target_tx.get("Description", ""),
+                "category": target_tx.get("Category", ""),
+                "tax_category": tax_category,
+                "all_tags": new_tags,
+                "success": True
+            }
+        else:
+            return {
+                "error": "Failed to update transaction tags",
+                "success": False
+            }
+
+    except Exception as e:
+        print(f"[Tax] Error tagging transaction: {e}")
+        import traceback
+        traceback.print_exc()
+        return {"error": str(e), "success": False}
+
+
+def get_tax_report(year: int) -> dict:
+    """
+    Generate a tax report for a given year.
+
+    Retrieves all transactions for the specified year that have tax tags,
+    groups them by tax category, and calculates totals for tax preparation.
+
+    Args:
+        year: The tax year to report on (e.g., 2025, 2026)
+
+    Returns:
+        dict containing:
+            - total_deductible: Sum of all tax-tagged transactions
+            - by_category: Breakdown by tax category with totals
+            - transactions: List of all tax-tagged transactions
+            - summary: Human-readable summary
+    """
+    print(f"[Tax] Generating tax report for year: {year}")
+
+    try:
+        from .sheets_sync import get_transactions
+
+        # Calculate date range for the year
+        start_date = f"{year}-01-01"
+        end_date = f"{year}-12-31"
+
+        # Get all transactions for the year
+        all_transactions = get_transactions(start_date=start_date, end_date=end_date)
+
+        if not all_transactions:
+            return {
+                "message": f"No transactions found for {year}",
+                "year": year,
+                "total_deductible": "$0.00",
+                "by_category": {},
+                "transactions": [],
+                "transaction_count": 0
+            }
+
+        # Filter to only tax-tagged transactions
+        tax_transactions = []
+        for tx in all_transactions:
+            tags = tx.get("Tags", "") or ""
+            tag_list = [t.strip().lower() for t in tags.split(",") if t.strip()]
+
+            # Check if any tag starts with "tax:"
+            tax_tags = [t for t in tag_list if t.startswith("tax:")]
+            if tax_tags:
+                # Parse amount
+                try:
+                    amount = abs(float(tx.get("Amount", 0)))
+                except (ValueError, TypeError):
+                    amount = 0.0
+
+                tax_transactions.append({
+                    "date": tx.get("Date", "")[:10] if tx.get("Date") else "",
+                    "description": tx.get("Description", ""),
+                    "amount": amount,
+                    "category": tx.get("Category", ""),
+                    "tax_categories": tax_tags,
+                    "source": tx.get("Source", ""),
+                    "account": tx.get("Account", ""),
+                })
+
+        if not tax_transactions:
+            return {
+                "message": f"No tax-deductible transactions found for {year}",
+                "year": year,
+                "total_deductible": "$0.00",
+                "by_category": {},
+                "transactions": [],
+                "transaction_count": 0
+            }
+
+        # Group by tax category and calculate totals
+        by_category: dict[str, dict] = {}
+        total_deductible = 0.0
+
+        for tx in tax_transactions:
+            amount = tx["amount"]
+            total_deductible += amount
+
+            for tax_cat in tx["tax_categories"]:
+                if tax_cat not in by_category:
+                    by_category[tax_cat] = {
+                        "total": 0.0,
+                        "count": 0,
+                        "transactions": []
+                    }
+
+                by_category[tax_cat]["total"] += amount
+                by_category[tax_cat]["count"] += 1
+                by_category[tax_cat]["transactions"].append({
+                    "date": tx["date"],
+                    "description": tx["description"],
+                    "amount": f"${amount:.2f}",
+                    "category": tx["category"]
+                })
+
+        # Format category totals for display
+        by_category_summary = {}
+        for cat, data in sorted(by_category.items()):
+            by_category_summary[cat] = {
+                "total": f"${data['total']:.2f}",
+                "count": data["count"],
+                "transactions": data["transactions"]
+            }
+
+        # Generate summary text
+        summary_parts = [f"Tax Report for {year}:"]
+        summary_parts.append(f"Total deductible: ${total_deductible:.2f}")
+        summary_parts.append(f"Transactions: {len(tax_transactions)}")
+        summary_parts.append("")
+        summary_parts.append("By Category:")
+        for cat, data in sorted(by_category.items()):
+            summary_parts.append(f"  {cat}: ${data['total']:.2f} ({data['count']} transactions)")
+
+        return {
+            "message": f"Tax Report for {year}",
+            "year": year,
+            "total_deductible": f"${total_deductible:.2f}",
+            "by_category": by_category_summary,
+            "transactions": tax_transactions,
+            "transaction_count": len(tax_transactions),
+            "summary": "\n".join(summary_parts)
+        }
+
+    except Exception as e:
+        print(f"[Tax] Error generating tax report: {e}")
+        import traceback
+        traceback.print_exc()
+        return {"error": str(e), "year": year}
+
+
+# =============================================================================
+# Enhanced Financial Summary (Phase G)
+# =============================================================================
+
+def get_financial_summary(period: str = "this_month") -> dict:
+    """
+    Get a comprehensive financial summary for a given period.
+
+    Provides a complete picture of finances including income, expenses,
+    savings rate, budget status, recurring costs, and tax-deductible amounts.
+
+    Args:
+        period: Time period to analyze. Options:
+            - "this_week": Current week (Monday to today)
+            - "this_month": Current month
+            - "last_30_days": Rolling 30-day window
+            - "last_month": Previous calendar month
+            - "YYYY-MM-DD:YYYY-MM-DD": Custom date range (start:end)
+
+    Returns:
+        dict with comprehensive financial data:
+            - income: total income for period
+            - expenses: total expenses for period
+            - net_savings: income - expenses
+            - savings_rate: percentage (net_savings / income * 100)
+            - top_categories: list of top 5 spending categories
+            - budget_status: budget vs actual for each budgeted category
+            - recurring_costs: monthly and annual totals for recurring expenses
+            - tax_deductible: total tax-deductible amount for period
+    """
+    from datetime import datetime, timedelta
+
+    print(f"[Financial] Getting financial summary for period: {period}")
+
+    # Calculate date range based on period (same logic as get_spending_analytics)
+    today = datetime.now(EST)
+    start_date = None
+    end_date = today.strftime("%Y-%m-%d")
+    period_label = ""
+
+    if period == "this_week":
+        # Start from Monday of current week
+        days_since_monday = today.weekday()
+        start_date = (today - timedelta(days=days_since_monday)).strftime("%Y-%m-%d")
+        period_label = "This Week"
+    elif period == "this_month":
+        start_date = today.replace(day=1).strftime("%Y-%m-%d")
+        period_label = today.strftime("%B %Y")
+    elif period == "last_30_days":
+        start_date = (today - timedelta(days=30)).strftime("%Y-%m-%d")
+        period_label = "Last 30 Days"
+    elif period == "last_month":
+        # First day of last month
+        first_of_this_month = today.replace(day=1)
+        last_month = first_of_this_month - timedelta(days=1)
+        start_date = last_month.replace(day=1).strftime("%Y-%m-%d")
+        end_date = last_month.strftime("%Y-%m-%d")
+        period_label = last_month.strftime("%B %Y")
+    elif ":" in period:
+        # Custom range: "YYYY-MM-DD:YYYY-MM-DD"
+        try:
+            parts = period.split(":")
+            start_date = parts[0].strip()
+            end_date = parts[1].strip()
+            period_label = f"{start_date} to {end_date}"
+        except (IndexError, ValueError):
+            return {"error": f"Invalid date range format: {period}. Use 'YYYY-MM-DD:YYYY-MM-DD'"}
+    else:
+        return {"error": f"Unknown period: {period}. Use 'this_week', 'this_month', 'last_30_days', 'last_month', or 'YYYY-MM-DD:YYYY-MM-DD'"}
+
+    # Fetch transactions and budgets
+    try:
+        from .sheets_sync import get_transactions, get_budgets
+        transactions = get_transactions(start_date=start_date, end_date=end_date)
+        budgets = get_budgets()
+    except Exception as e:
+        print(f"[Financial] Error fetching data: {e}")
+        return {"error": f"Failed to fetch financial data: {str(e)}"}
+
+    if not transactions:
+        return {
+            "message": f"No transactions found for {period_label}.",
+            "period": period_label,
+            "start_date": start_date,
+            "end_date": end_date,
+            "income": "$0.00",
+            "expenses": "$0.00",
+            "net_savings": "$0.00",
+            "savings_rate": "0%",
+            "top_categories": [],
+            "budget_status": [],
+            "recurring_costs": {"monthly_total": "$0.00", "annual_total": "$0.00", "count": 0},
+            "tax_deductible": "$0.00"
+        }
+
+    # Process transactions to calculate all metrics
+    total_income = 0.0
+    total_expenses = 0.0
+    total_tax_deductible = 0.0
+    recurring_total = 0.0
+    recurring_count = 0
+    category_spending: dict[str, float] = {}
+
+    for tx in transactions:
+        # Parse amount
+        try:
+            amount = float(tx.get("Amount", 0))
+        except (ValueError, TypeError):
+            amount = _parse_amount(str(tx.get("Amount", "0")))
+
+        # Get tags for classification
+        tags_str = tx.get("Tags", "") or ""
+        tags_lower = tags_str.lower()
+        tag_list = [t.strip().lower() for t in tags_str.split(",") if t.strip()]
+
+        # Get category
+        category = tx.get("Category", "Other") or "Other"
+
+        # Determine if this is income
+        # Income = positive amounts with "income" tag OR from "Income" category
+        is_income = False
+        if "income" in tag_list or category.lower() == "income":
+            is_income = True
+        elif amount > 0 and "transfer" not in tags_lower:
+            # Positive amount without transfer tag could be income
+            is_income = True
+
+        # Determine if this is a transfer (exclude from expenses)
+        is_transfer = "transfer" in tags_lower
+
+        if is_income:
+            total_income += abs(amount)
+        elif not is_transfer:
+            # This is an expense (negative amount or not income/transfer)
+            expense_amount = abs(amount)
+            total_expenses += expense_amount
+
+            # Track category spending for expense categories only
+            category_spending[category] = category_spending.get(category, 0.0) + expense_amount
+
+        # Check for tax-deductible tags
+        for tag in tag_list:
+            if tag.startswith("tax:"):
+                total_tax_deductible += abs(amount)
+                break  # Only count once per transaction
+
+        # Check for recurring tag
+        if "recurring" in tag_list:
+            recurring_total += abs(amount)
+            recurring_count += 1
+
+    # Calculate net savings and savings rate
+    net_savings = total_income - total_expenses
+    if total_income > 0:
+        savings_rate = (net_savings / total_income) * 100
+    else:
+        savings_rate = 0.0
+
+    # Build top categories list (top 5 by spending)
+    top_categories = []
+    sorted_categories = sorted(category_spending.items(), key=lambda x: x[1], reverse=True)
+    for category, amount in sorted_categories[:5]:
+        percentage = (amount / total_expenses * 100) if total_expenses > 0 else 0.0
+        top_categories.append({
+            "category": category,
+            "amount": f"${amount:.2f}",
+            "percentage": f"{percentage:.1f}%"
+        })
+
+    # Build budget status
+    budget_status = []
+    budget_map = {b.get("Category", "").lower(): b for b in budgets}
+
+    for category, spent in category_spending.items():
+        budget_info = budget_map.get(category.lower())
+        if budget_info:
+            try:
+                budget_amount = float(budget_info.get("Monthly_Budget", 0))
+            except (ValueError, TypeError):
+                budget_amount = _parse_amount(str(budget_info.get("Monthly_Budget", "0")))
+
+            if budget_amount > 0:
+                remaining = budget_amount - spent
+                percent_used = (spent / budget_amount) * 100
+
+                budget_status.append({
+                    "category": category,
+                    "budget": f"${budget_amount:.2f}",
+                    "spent": f"${spent:.2f}",
+                    "remaining": f"${remaining:.2f}",
+                    "percent_used": f"{percent_used:.1f}%"
+                })
+
+    # Sort budget status by percent used (most used first)
+    budget_status.sort(key=lambda x: float(x["percent_used"].rstrip("%")), reverse=True)
+
+    # Calculate recurring costs (extrapolate to annual)
+    # For recurring, we assume the period amount represents monthly recurring costs
+    # This is a simplification - in production you might track billing cycles
+    annual_recurring = recurring_total * 12
+
+    # Build the response
+    return {
+        "message": f"Financial Summary for {period_label}",
+        "period": period_label,
+        "start_date": start_date,
+        "end_date": end_date,
+        "income": f"${total_income:.2f}",
+        "expenses": f"${total_expenses:.2f}",
+        "net_savings": f"${net_savings:.2f}",
+        "savings_rate": f"{savings_rate:.1f}%",
+        "top_categories": top_categories,
+        "budget_status": budget_status,
+        "recurring_costs": {
+            "monthly_total": f"${recurring_total:.2f}",
+            "annual_total": f"${annual_recurring:.2f}",
+            "count": recurring_count
+        },
+        "tax_deductible": f"${total_tax_deductible:.2f}"
+    }
 
 
 # =============================================================================
@@ -5015,6 +6540,9 @@ CORTEX_TOOLS = [
     FunctionTool(func=get_spending_analytics),
     FunctionTool(func=get_productivity_insights),
     FunctionTool(func=get_domain_insights),
+    # Tax (Phase F)
+    FunctionTool(func=tag_transaction_for_tax),
+    FunctionTool(func=get_tax_report),
     # Proactive features
     FunctionTool(func=get_anniversary_memories),
     FunctionTool(func=get_related_suggestions),
