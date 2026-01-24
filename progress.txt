@@ -497,3 +497,129 @@ f085b7d Merge branch 'claude/brainstorm-daily-improvements-DalLy'
 3. Test AI enhancement pipeline
 4. Implement PDF and voice capture (F033-F035)
 5. Add persistent session storage
+
+## Session 9: Unified Financial Tracker + Bug Fixes (2026-01-24)
+
+### Major Feature: Unified Financial Tracker
+
+Designed and partially implemented a comprehensive financial tracking system to transform Cortex from simple receipt capture to a full personal finance system.
+
+#### Plan Created
+- Plan file: `.claude/plans/twinkling-brewing-prism.md`
+- New `Transactions` sheet schema with 10 columns
+- Credit card and bank statement processing via Gemini Vision
+- Budget tracking with alerts
+- Recurring transaction detection
+- Tax categorization and reporting
+- Enhanced spending analytics
+
+### Critical Bug Fixes
+
+#### Issue 1: Repeated File Processing
+**Problem**: Same PDF uploaded to Telegram was processed 3-5 times
+**Root Cause**: Telegram webhook retries when processing takes >60s; file hash recorded AFTER processing instead of BEFORE
+**Fix**: Record hash IMMEDIATELY after duplicate check passes, before processing starts
+**File**: `src/main.py`
+
+#### Issue 2: Only 1 Transaction Saved (of 37)
+**Problem**: Bank statement with 37 transactions only saved 1 to Firestore
+**Root Cause**: Each `save_transaction_to_firestore()` called Vertex AI embedding individually (~1s each), causing timeout
+**Fix**: Implemented batch processing:
+- `generate_embeddings_batch()` - Single API call for up to 250 embeddings
+- `save_transactions_to_firestore_batch()` - Batch Firestore writes
+**File**: `src/cortex_agent.py`
+
+#### Issue 3: Memory Limit Exceeded (512 MiB)
+**Problem**: Cloud Run exceeded 512MB memory limit during statement processing
+**Root Cause**: PDF in memory + batch embeddings + Gemini response
+**Fix**: Increased Cloud Run memory to 1GB, timeout to 120s
+**File**: `deploy.sh`
+
+#### Issue 4: Sheets API Rate Limiting (429 Errors)
+**Problem**: `find_matching_receipt()` called once per transaction (37 calls) hit rate limits
+**Root Cause**: Each call fetched receipts from Sheets API; 60 reads/minute limit exceeded
+**Fix**: Pre-fetch all receipts ONCE before loop, match in-memory:
+- Added `cached_receipts` parameter to `find_matching_receipt()`
+- CC statement processor pre-fetches receipts for statement period
+- Bank statement processor pre-fetches receipts for statement period
+- Reduced ~40 API calls to ~3 per statement
+**File**: `src/cortex_agent.py`
+
+#### Issue 5: Fail-Safe Duplicate Detection
+**Problem**: `is_file_processed()` returned `False` on 429 errors, allowing reprocessing
+**Root Cause**: Error handling returned False, treating rate limit as "not processed"
+**Fix**: Changed to return `True` on ANY error (fail-safe to prevent duplicates)
+**File**: `src/sheets_sync.py`
+
+### Implementation Details
+
+#### Batch Embedding Function
+```python
+def generate_embeddings_batch(texts: List[str]) -> List[Optional[List[float]]]:
+    """Generate embeddings for multiple texts in a SINGLE API call."""
+    # Batches up to 250 texts per API call
+    # Returns list of embedding vectors
+```
+
+#### Cached Receipt Matching
+```python
+def find_matching_receipt(date, amount, description, cached_receipts=None):
+    """
+    Optional cached_receipts parameter avoids N API calls in loops.
+    Filters cached receipts by date range (±3 days) in-memory.
+    """
+```
+
+#### Pre-Fetch Pattern
+```python
+# Before loop: fetch ALL receipts for statement period ONCE
+cached_receipts = get_transactions(
+    start_date=receipt_start,
+    end_date=receipt_end,
+    source="Receipt"
+)
+print(f"Pre-fetched {len(cached_receipts)} receipts for matching")
+
+# Inside loop: use cached receipts
+matching_receipt = find_matching_receipt(tx_date, tx_amount, tx_desc, cached_receipts)
+```
+
+### Files Modified
+
+| File | Changes |
+|------|---------|
+| `src/cortex_agent.py` | +batch embedding, +batch Firestore saves, +cached receipt matching |
+| `src/main.py` | +early hash recording for duplicate prevention |
+| `src/sheets_sync.py` | +fail-safe is_file_processed() |
+| `deploy.sh` | memory 512Mi→1Gi, timeout 60s→120s |
+
+### API Call Reduction
+
+| Operation | Before | After | Reduction |
+|-----------|--------|-------|-----------|
+| Receipt matching | 37 calls/statement | 3 calls/statement | 92% |
+| Embeddings | 37 calls/statement | 1 call/statement | 97% |
+| Total per 37-tx statement | ~75 API calls | ~5 API calls | 93% |
+
+### Git Commits
+- `e6d9f42`: fix: resolve statement processing memory and rate limit issues
+
+### Deployment
+- Service: https://cortex-gfl3xki7kq-uc.a.run.app
+- Memory: 1 GiB (was 512 MiB)
+- Timeout: 120s (was 60s)
+- Revision: cortex-00026-5tc
+
+### Status
+- **Bugs Fixed**: 5/5
+- **Memory**: Increased to 1GB
+- **API Calls**: Reduced by 93%
+- **Deployment**: Successful
+
+### Pending Financial Tracker Features
+- Credit card statement processing (Gemini extraction)
+- Bank statement processing
+- Budget tracking and alerts
+- Recurring transaction detection
+- Tax categorization
+- Enhanced spending analytics
