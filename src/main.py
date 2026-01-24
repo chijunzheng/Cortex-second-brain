@@ -82,6 +82,7 @@ def telegram_webhook():
     Handles text messages, photo messages, and document uploads (PDFs).
     """
     from .cortex_agent import process_message, process_photo, process_pdf, process_credit_card_statement, process_bank_statement, detect_pdf_type
+    from .sheets_sync import is_file_processed, record_processed_file, get_file_hash
     from .telegram_bot import send_message, download_photo, download_document, is_pdf_document, is_image_document
     from .sheets_sync import log_action
     import base64
@@ -111,6 +112,13 @@ def telegram_webhook():
                 pdf_bytes, filename, mime_type = download_document(document)
                 if not pdf_bytes:
                     send_message(chat_id, "Sorry, I couldn't download the PDF. Please try again.")
+                    return jsonify({"ok": True}), 200
+
+                # Check for duplicate file to avoid processing same PDF twice
+                file_hash = get_file_hash(pdf_bytes)
+                if is_file_processed(file_hash):
+                    print(f"[Cortex] Duplicate PDF detected: {filename} (hash: {file_hash[:16]}...)")
+                    send_message(chat_id, "This file has already been processed. Skipping to avoid duplicates.")
                     return jsonify({"ok": True}), 200
 
                 # Check if this is a financial statement based on caption or filename
@@ -265,6 +273,11 @@ def telegram_webhook():
                         log_action(f"PDF: {filename}", f"Saved: {result.get('title', '')[:50]}", 1.0, latency_ms)
 
                     send_message(chat_id, response)
+
+                    # Record file as processed to prevent duplicate processing
+                    processed_account = result.get('account', 'PDF')
+                    record_processed_file(file_hash, filename, processed_account)
+                    print(f"[Cortex] Recorded processed file: {filename}")
 
                 print(f"[Cortex] PDF processed in {latency_ms}ms")
 

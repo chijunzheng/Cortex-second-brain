@@ -48,7 +48,7 @@ _memory_store: dict[str, "Memory"] = {}
 # =============================================================================
 
 class MemoryType(Enum):
-    """The 7 types of memories in Cortex."""
+    """The 8 types of memories in Cortex."""
     TASK = "Task"
     EVENT = "Event"
     INVENTORY = "Inventory"
@@ -56,6 +56,7 @@ class MemoryType(Enum):
     MEMORY = "Memory"
     PROJECT = "Project"
     IDEA = "Idea"
+    TRANSACTION = "Transaction"  # Financial transactions from statements/receipts
 
 
 class MemoryStatus(Enum):
@@ -279,6 +280,78 @@ def _save_to_sheets(memory: Memory) -> bool:
     except Exception as e:
         print(f"[Sheets] Save error: {e}")
         return False
+
+
+def save_transaction_to_firestore(
+    date: str,
+    description: str,
+    amount: float,
+    category: str,
+    account: str,
+    source: str = "Statement",
+    tags: list = None
+) -> bool:
+    """
+    Save a financial transaction to Firestore for semantic search.
+
+    This allows queries like "What did I spend at Costco?" or "Show dining expenses".
+
+    Args:
+        date: Transaction date (YYYY-MM-DD)
+        description: Merchant/payee name
+        amount: Transaction amount (negative for expenses)
+        category: Spending category
+        account: Card/account name
+        source: Where it came from (Statement, Receipt, Manual)
+        tags: Optional list of tags
+
+    Returns:
+        True if saved successfully
+    """
+    # Create a rich text description for embedding
+    amount_str = f"${abs(amount):.2f}"
+    if amount < 0:
+        text = f"Spent {amount_str} at {description} on {date}. Category: {category}. Account: {account}."
+    else:
+        text = f"Received {amount_str} from {description} on {date}. Category: {category}. Account: {account}."
+
+    # Generate unique ID
+    memory_id = f"txn_{_generate_memory_id().replace('cortex_', '')}"
+    created_at = datetime.now(EST).strftime("%Y-%m-%d %H:%M:%S EST")
+
+    # Generate embedding for semantic search
+    embedding = generate_embedding(text)
+
+    # Build entities
+    entities = {
+        "date": date,
+        "amount": amount,
+        "category": category,
+        "account": account,
+        "source": source,
+        "merchant": description,
+    }
+    if tags:
+        entities["tags"] = tags
+
+    memory = Memory(
+        id=memory_id,
+        text=text,
+        memory_type=MemoryType.TRANSACTION,
+        status=MemoryStatus.DONE,  # Transactions are already complete
+        confidence=1.0,
+        entities=entities,
+        created_at=created_at,
+        embedding=embedding,
+    )
+
+    # Save to Firestore only (Sheets already has the transaction in Transactions tab)
+    if not _save_to_firestore(memory):
+        print(f"[Transaction] Failed to save {memory_id} to Firestore")
+        return False
+
+    print(f"[Transaction] Saved to Firestore: {description} ${abs(amount):.2f}")
+    return True
 
 
 def _get_all_memories(limit: int = 100) -> List[Memory]:
@@ -1231,6 +1304,17 @@ If you cannot read the PDF clearly, provide your best interpretation."""
                 notes="PDF receipt"
             )
 
+            # Save to Firestore for semantic search
+            save_transaction_to_firestore(
+                date=date,
+                description=store,
+                amount=amount,
+                category="Other",
+                account="",
+                source="Receipt",
+                tags=["receipt", "pdf"]
+            )
+
             return {
                 "type": "receipt_pdf",
                 "message": f"PDF receipt processed and saved!",
@@ -1459,6 +1543,18 @@ IMPORTANT RULES:
                 matched=matched,
                 notes=f"From {account_name} statement"
             )
+
+            # Save to Firestore for semantic search (async-friendly, non-blocking)
+            save_transaction_to_firestore(
+                date=tx_date,
+                description=tx_desc,
+                amount=tx_amount,
+                category=tx_category,
+                account=account_name,
+                source="CC",
+                tags=["credit_card", account_name.lower().replace(" ", "_")]
+            )
+
             saved_count += 1
             existing_set.add(dup_key)  # Prevent duplicates within same statement
 
@@ -1683,6 +1779,19 @@ IMPORTANT RULES:
                 matched=matched,
                 notes=f"From {account_name} statement"
             )
+
+            # Save to Firestore for semantic search
+            firestore_tags = ["bank", account_name.lower().replace(" ", "_")] + tags
+            save_transaction_to_firestore(
+                date=tx_date,
+                description=tx_desc,
+                amount=tx_amount,
+                category=tx_category,
+                account=account_name,
+                source="Bank",
+                tags=firestore_tags
+            )
+
             saved_count += 1
             existing_set.add(dup_key)
 
@@ -4316,6 +4425,17 @@ Notes:
                     notes="Scanned receipt"
                 )
                 if success:
+                    # Save to Firestore for semantic search
+                    save_transaction_to_firestore(
+                        date=receipt_data.get("date", ""),
+                        description=receipt_data.get("store", "Unknown"),
+                        amount=amount,
+                        category=receipt_data.get("category", "Other"),
+                        account="",
+                        source="Receipt",
+                        tags=["receipt", receipt_data.get("category", "other").lower()]
+                    )
+
                     # Auto-complete related tasks based on receipt content
                     receipt_tags = [receipt_data.get("category", ""), receipt_data.get("store", "")]
                     receipt_desc = f"{receipt_data.get('store', '')} receipt for {receipt_data.get('category', '')}"

@@ -27,6 +27,7 @@ SYSTEM_LOGS_SHEET = "_System_Logs"
 RECEIPTS_SHEET = "Receipts"
 TRANSACTIONS_SHEET = "Transactions"
 BUDGETS_SHEET = "Budgets"
+PROCESSED_FILES_SHEET = "_Processed_Files"
 
 # Receipt categories for auto-detection
 RECEIPT_CATEGORIES = [
@@ -47,6 +48,7 @@ _sheets_service = None
 # In-memory stores for development/testing
 _sheets_store: list[dict] = []
 _logs_store: list[dict] = []
+_processed_files_store: set[str] = set()  # Track processed file hashes
 
 # Error simulation for testing
 _simulate_sheets_failure: bool = False
@@ -144,6 +146,14 @@ def _ensure_spreadsheet_setup():
             requests.append({
                 'addSheet': {
                     'properties': {'title': BUDGETS_SHEET}
+                }
+            })
+
+        # Create _Processed_Files if missing (for duplicate detection)
+        if PROCESSED_FILES_SHEET not in existing_sheets:
+            requests.append({
+                'addSheet': {
+                    'properties': {'title': PROCESSED_FILES_SHEET}
                 }
             })
 
@@ -249,6 +259,21 @@ def _add_headers_if_needed():
                 range=f"{BUDGETS_SHEET}!A1:C1",
                 valueInputOption='RAW',
                 body={'values': [['Category', 'Monthly_Budget', 'Alert_Threshold']]}
+            ).execute()
+
+        # Check if _Processed_Files has headers
+        result = service.spreadsheets().values().get(
+            spreadsheetId=_SPREADSHEET_ID,
+            range=f"{PROCESSED_FILES_SHEET}!A1:D1"
+        ).execute()
+
+        if not result.get('values'):
+            # Add _Processed_Files headers
+            service.spreadsheets().values().update(
+                spreadsheetId=_SPREADSHEET_ID,
+                range=f"{PROCESSED_FILES_SHEET}!A1:D1",
+                valueInputOption='RAW',
+                body={'values': [['File_Hash', 'Filename', 'Processed_At', 'Account']]}
             ).execute()
 
     except Exception as e:
@@ -1427,3 +1452,120 @@ def update_transaction_tags(
     except Exception as e:
         print(f"[Sheets] Update tags error: {e}")
         return False
+
+
+# =============================================================================
+# Processed Files Tracking (Duplicate Detection)
+# =============================================================================
+
+def is_file_processed(file_hash: str) -> bool:
+    """
+    Check if a file has already been processed.
+
+    Args:
+        file_hash: SHA256 hash of the file content
+
+    Returns:
+        True if file was already processed, False otherwise
+    """
+    global _processed_files_store
+
+    print(f"[Sheets] Checking if file hash exists: {file_hash[:16]}...")
+
+    if not _USE_REAL_SHEETS:
+        # Check in-memory store
+        return file_hash in _processed_files_store
+
+    # Production: Check in Google Sheets
+    try:
+        service = _get_sheets_service()
+        if not service:
+            return False
+
+        _ensure_spreadsheet_setup()
+
+        result = service.spreadsheets().values().get(
+            spreadsheetId=_SPREADSHEET_ID,
+            range=f"{PROCESSED_FILES_SHEET}!A:A"
+        ).execute()
+
+        rows = result.get("values", [])
+        existing_hashes = {row[0] for row in rows[1:] if row}  # Skip header
+
+        if file_hash in existing_hashes:
+            print(f"[Sheets] File already processed: {file_hash[:16]}...")
+            return True
+
+        return False
+
+    except Exception as e:
+        print(f"[Sheets] Error checking processed file: {e}")
+        return False
+
+
+def record_processed_file(
+    file_hash: str,
+    filename: str,
+    account: str = ""
+) -> bool:
+    """
+    Record that a file has been processed.
+
+    Args:
+        file_hash: SHA256 hash of the file content
+        filename: Original filename
+        account: Account name (e.g., "Chase", "Cathay")
+
+    Returns:
+        True if recorded successfully
+    """
+    global _processed_files_store
+
+    print(f"[Sheets] Recording processed file: {filename} ({file_hash[:16]}...)")
+
+    timestamp = datetime.now(timezone(timedelta(hours=-5))).strftime("%Y-%m-%d %H:%M:%S")
+
+    if not _USE_REAL_SHEETS:
+        # Add to in-memory store
+        _processed_files_store.add(file_hash)
+        print(f"[Sheets] Recorded in memory: {filename}")
+        return True
+
+    # Production: Add to Google Sheets
+    try:
+        service = _get_sheets_service()
+        if not service:
+            return False
+
+        _ensure_spreadsheet_setup()
+
+        values = [[file_hash, filename, timestamp, account]]
+
+        service.spreadsheets().values().append(
+            spreadsheetId=_SPREADSHEET_ID,
+            range=f"{PROCESSED_FILES_SHEET}!A:D",
+            valueInputOption="RAW",
+            insertDataOption="INSERT_ROWS",
+            body={"values": values}
+        ).execute()
+
+        print(f"[Sheets] Recorded processed file: {filename}")
+        return True
+
+    except Exception as e:
+        print(f"[Sheets] Error recording processed file: {e}")
+        return False
+
+
+def get_file_hash(file_bytes: bytes) -> str:
+    """
+    Calculate SHA256 hash of file content.
+
+    Args:
+        file_bytes: Raw file content
+
+    Returns:
+        SHA256 hash as hex string
+    """
+    import hashlib
+    return hashlib.sha256(file_bytes).hexdigest()
