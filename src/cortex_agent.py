@@ -1036,6 +1036,84 @@ If the image is not a receipt, respond with:
         return {"error": f"Failed to process receipt: {str(e)}"}
 
 
+def detect_pdf_type(pdf_bytes: bytes) -> dict:
+    """
+    Detect the type of PDF document using Gemini.
+
+    Quickly classifies the PDF to determine routing:
+    - credit_card_statement: Credit card statement with transactions
+    - bank_statement: Bank account statement with transactions
+    - receipt: Receipt or invoice
+    - other: Other document types
+
+    Args:
+        pdf_bytes: Raw PDF file bytes
+
+    Returns:
+        dict with "type" and "account_name" (if detected)
+    """
+    from google import genai
+    from google.genai import types
+
+    print(f"[PDF Detect] Classifying PDF ({len(pdf_bytes)} bytes)...")
+
+    try:
+        client = genai.Client()
+
+        classification_prompt = """Quickly classify this PDF document. Look at the first page and determine:
+
+1. Is this a CREDIT CARD STATEMENT? (shows credit card transactions, payments, balances)
+2. Is this a BANK STATEMENT? (shows checking/savings account transactions, deposits, withdrawals)
+3. Is this a RECEIPT or INVOICE? (single purchase, one merchant, one total)
+4. Is this something else? (article, contract, form, etc.)
+
+Also identify the bank/card issuer name if visible (e.g., "Chase", "Amex", "TD", "RBC", "Cathay", "Rogers").
+
+Respond in this exact JSON format:
+{
+    "type": "credit_card_statement" or "bank_statement" or "receipt" or "other",
+    "account_name": "Bank/Card Name" or "Unknown",
+    "confidence": "high" or "medium" or "low"
+}
+
+Return ONLY the JSON, no other text."""
+
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=[
+                types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+                classification_prompt
+            ]
+        )
+
+        response_text = response.text.strip()
+        print(f"[PDF Detect] Response: {response_text}")
+
+        # Parse JSON
+        if "```json" in response_text:
+            response_text = response_text.split("```json")[1].split("```")[0].strip()
+        elif "```" in response_text:
+            response_text = response_text.split("```")[1].split("```")[0].strip()
+
+        import json
+        result = json.loads(response_text)
+
+        doc_type = result.get("type", "other")
+        account_name = result.get("account_name", "Unknown")
+
+        print(f"[PDF Detect] Detected: {doc_type}, Account: {account_name}")
+
+        return {
+            "type": doc_type,
+            "account_name": account_name if account_name != "Unknown" else None,
+            "confidence": result.get("confidence", "medium")
+        }
+
+    except Exception as e:
+        print(f"[PDF Detect] Error: {e}")
+        return {"type": "other", "account_name": None, "confidence": "low"}
+
+
 def process_pdf(pdf_bytes: bytes, filename: str = "document.pdf", user_id: str = "default") -> dict:
     """
     Process a PDF document - extract text and save as searchable memory.

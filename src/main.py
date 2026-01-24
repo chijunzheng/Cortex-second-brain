@@ -81,7 +81,7 @@ def telegram_webhook():
     Processes messages through the Cortex AI agent.
     Handles text messages, photo messages, and document uploads (PDFs).
     """
-    from .cortex_agent import process_message, process_photo, process_pdf, process_credit_card_statement, process_bank_statement
+    from .cortex_agent import process_message, process_photo, process_pdf, process_credit_card_statement, process_bank_statement, detect_pdf_type
     from .telegram_bot import send_message, download_photo, download_document, is_pdf_document, is_image_document
     from .sheets_sync import log_action
     import base64
@@ -158,8 +158,21 @@ def telegram_webhook():
                     send_message(chat_id, f"Processing {account_name} bank statement...")
                     result = process_bank_statement(pdf_bytes, account_name=account_name, filename=filename)
                 else:
-                    send_message(chat_id, "Processing your PDF document...")
-                    result = process_pdf(pdf_bytes, filename=filename, user_id=str(chat_id))
+                    # No keywords found - use auto-detection
+                    send_message(chat_id, "Analyzing PDF document...")
+                    detected = detect_pdf_type(pdf_bytes)
+                    detected_type = detected.get("type", "other")
+                    detected_account = detected.get("account_name") or "Credit Card"
+
+                    if detected_type == "credit_card_statement":
+                        send_message(chat_id, f"Detected {detected_account} credit card statement. Extracting transactions...")
+                        result = process_credit_card_statement(pdf_bytes, account_name=detected_account, filename=filename)
+                    elif detected_type == "bank_statement":
+                        send_message(chat_id, f"Detected {detected_account} bank statement. Extracting transactions...")
+                        result = process_bank_statement(pdf_bytes, account_name=detected_account, filename=filename)
+                    else:
+                        # General PDF processing
+                        result = process_pdf(pdf_bytes, filename=filename, user_id=str(chat_id))
 
                 latency_ms = int((time.time() - start_time) * 1000)
 
