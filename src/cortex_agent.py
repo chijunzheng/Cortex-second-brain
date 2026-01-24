@@ -1204,6 +1204,8 @@ def process_credit_card_statement(
     Returns:
         dict with transaction count, total, category breakdown, and any matches
     """
+    from google import genai
+    from google.genai import types
     from .cloud_storage import upload_file
     from .sheets_sync import append_transaction, get_transactions
 
@@ -1219,7 +1221,9 @@ def process_credit_card_statement(
     print(f"[CC Statement] Uploaded to: {gcs_uri}")
 
     # Prepare Gemini prompt for transaction extraction
-    extraction_prompt = """Extract ALL transactions from this credit card statement.
+    extraction_prompt = """You are a financial document parser. Extract ALL individual transactions from this credit card statement PDF.
+
+CRITICAL: Look for the transaction list/activity section. Each line item with a date, merchant name, and dollar amount is a transaction. Extract EVERY SINGLE ONE.
 
 Return a JSON object with this exact structure:
 {
@@ -1243,25 +1247,35 @@ Return a JSON object with this exact structure:
     ]
 }
 
-IMPORTANT:
-- Include EVERY transaction, don't skip any
-- Amounts should be POSITIVE for charges, NEGATIVE for credits/payments
-- Clean up merchant names (remove transaction codes, abbreviations)
-- Use your best judgment for categories based on merchant name
-- Dates should be in YYYY-MM-DD format
-- Return ONLY the JSON, no markdown formatting"""
+IMPORTANT RULES:
+- Extract EVERY transaction line item - there may be 10, 20, 50+ transactions
+- Each purchase, payment, fee, or credit should be a separate entry
+- Amounts: POSITIVE for charges/purchases, NEGATIVE for payments/credits/refunds
+- Clean merchant names: "AMAZON.COM*1A2B3C SEATTLE WA" → "Amazon"
+- Dates in YYYY-MM-DD format (convert from MM/DD or other formats)
+- DO NOT summarize - list each transaction individually
+- Return ONLY valid JSON, no markdown code blocks"""
 
     try:
-        # Call Gemini with the PDF
-        model = genai.GenerativeModel("gemini-2.0-flash")
-        response = model.generate_content([
-            extraction_prompt,
-            {"mime_type": "application/pdf", "data": pdf_bytes}
-        ])
+        # Initialize Gemini client (use new google.genai API for proper PDF handling)
+        client = genai.Client()
+
+        # Call Gemini with the PDF using proper Part.from_bytes
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=[
+                types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+                extraction_prompt
+            ]
+        )
 
         response_text = response.text.strip()
+        print(f"[CC Statement] Raw response: {response_text[:500]}...")
+
         # Clean up markdown code blocks if present
-        if response_text.startswith("```"):
+        if "```json" in response_text:
+            response_text = response_text.split("```json")[1].split("```")[0].strip()
+        elif "```" in response_text:
             response_text = response_text.split("```")[1]
             if response_text.startswith("json"):
                 response_text = response_text[4:]
@@ -1398,6 +1412,8 @@ def process_bank_statement(
     Returns:
         dict with transaction count, totals, income vs expenses breakdown
     """
+    from google import genai
+    from google.genai import types
     from .cloud_storage import upload_file
     from .sheets_sync import append_transaction, get_transactions
 
@@ -1413,7 +1429,9 @@ def process_bank_statement(
     print(f"[Bank Statement] Uploaded to: {gcs_uri}")
 
     # Prepare Gemini prompt for bank statement extraction
-    extraction_prompt = """Extract ALL transactions from this bank statement.
+    extraction_prompt = """You are a financial document parser. Extract ALL individual transactions from this bank statement PDF.
+
+CRITICAL: Look for the transaction list/activity section. Each line item showing a date, description, and dollar amount is a transaction. Extract EVERY SINGLE ONE.
 
 Return a JSON object with this exact structure:
 {
@@ -1438,26 +1456,38 @@ Return a JSON object with this exact structure:
     ]
 }
 
-IMPORTANT:
-- Include EVERY transaction
-- POSITIVE amounts for deposits/credits (money IN)
-- NEGATIVE amounts for withdrawals/debits (money OUT)
-- Identify direct deposits as income
-- Identify Zelle/Venmo/transfers between accounts
-- Dates should be in YYYY-MM-DD format
-- Return ONLY the JSON, no markdown formatting"""
+IMPORTANT RULES:
+- Extract EVERY transaction line item - there may be 10, 20, 50+ transactions
+- Each deposit, withdrawal, transfer, fee, or payment should be a separate entry
+- POSITIVE amounts for deposits/credits (money coming IN)
+- NEGATIVE amounts for withdrawals/debits (money going OUT)
+- Clean descriptions: Remove extra codes, reference numbers
+- Identify direct deposits, payroll as "Income" category
+- Identify Zelle, Venmo, PayPal as transfers
+- Dates in YYYY-MM-DD format (convert from MM/DD or other formats)
+- DO NOT summarize - list each transaction individually
+- Return ONLY valid JSON, no markdown code blocks"""
 
     try:
-        # Call Gemini with the PDF
-        model = genai.GenerativeModel("gemini-2.0-flash")
-        response = model.generate_content([
-            extraction_prompt,
-            {"mime_type": "application/pdf", "data": pdf_bytes}
-        ])
+        # Initialize Gemini client (use new google.genai API for proper PDF handling)
+        client = genai.Client()
+
+        # Call Gemini with the PDF using proper Part.from_bytes
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=[
+                types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"),
+                extraction_prompt
+            ]
+        )
 
         response_text = response.text.strip()
+        print(f"[Bank Statement] Raw response: {response_text[:500]}...")
+
         # Clean up markdown code blocks if present
-        if response_text.startswith("```"):
+        if "```json" in response_text:
+            response_text = response_text.split("```json")[1].split("```")[0].strip()
+        elif "```" in response_text:
             response_text = response_text.split("```")[1]
             if response_text.startswith("json"):
                 response_text = response_text[4:]
