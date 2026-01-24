@@ -121,6 +121,11 @@ def telegram_webhook():
                     send_message(chat_id, "This file has already been processed. Skipping to avoid duplicates.")
                     return jsonify({"ok": True}), 200
 
+                # Record hash IMMEDIATELY to prevent Telegram retry race condition
+                # If processing fails, the hash stays recorded (prevents infinite retries)
+                record_processed_file(file_hash, filename, "processing")
+                print(f"[Cortex] Recorded file hash before processing: {file_hash[:16]}...")
+
                 # Check if this is a financial statement based on caption or filename
                 text_to_check = (caption + " " + filename).lower()
 
@@ -273,11 +278,6 @@ def telegram_webhook():
                         log_action(f"PDF: {filename}", f"Saved: {result.get('title', '')[:50]}", 1.0, latency_ms)
 
                     send_message(chat_id, response)
-
-                    # Record file as processed to prevent duplicate processing
-                    processed_account = result.get('account', 'PDF')
-                    record_processed_file(file_hash, filename, processed_account)
-                    print(f"[Cortex] Recorded processed file: {filename}")
 
                 print(f"[Cortex] PDF processed in {latency_ms}ms")
 

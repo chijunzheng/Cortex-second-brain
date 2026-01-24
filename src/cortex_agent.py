@@ -227,6 +227,51 @@ def generate_embedding(text: str) -> Optional[List[float]]:
     return None
 
 
+def generate_embeddings_batch(texts: List[str]) -> List[Optional[List[float]]]:
+    """
+    Generate embeddings for multiple texts in a SINGLE API call.
+
+    Much faster than calling generate_embedding() for each text individually.
+    Vertex AI supports up to 250 texts per batch.
+
+    Args:
+        texts: List of texts to embed
+
+    Returns:
+        List of 768-dimensional vectors (or None for failures)
+    """
+    if not texts:
+        return []
+
+    print(f"[Embedding] Batch generating {len(texts)} embeddings...")
+
+    if not _USE_PRODUCTION:
+        print("[Embedding] Skipping batch - not in production mode")
+        return [None] * len(texts)
+
+    try:
+        model = _get_embedding_model()
+        if model:
+            # Vertex AI batch limit is 250, chunk if needed
+            all_embeddings = []
+            batch_size = 250
+
+            for i in range(0, len(texts), batch_size):
+                batch = texts[i:i + batch_size]
+                print(f"[Embedding] Processing batch {i//batch_size + 1} ({len(batch)} texts)...")
+                embeddings = model.get_embeddings(batch)
+                all_embeddings.extend([e.values if e else None for e in embeddings])
+
+            print(f"[Embedding] Batch complete! Generated {len(all_embeddings)} embeddings")
+            return all_embeddings
+        else:
+            print("[Embedding] Failed to get embedding model")
+    except Exception as e:
+        print(f"[Embedding] Batch error: {type(e).__name__}: {e}")
+
+    return [None] * len(texts)
+
+
 def cosine_similarity(vec1: List[float], vec2: List[float]) -> float:
     """Calculate cosine similarity between two vectors."""
     if not vec1 or not vec2 or len(vec1) != len(vec2):
@@ -352,6 +397,117 @@ def save_transaction_to_firestore(
 
     print(f"[Transaction] Saved to Firestore: {description} ${abs(amount):.2f}")
     return True
+
+
+def save_transactions_to_firestore_batch(transactions: List[dict]) -> int:
+    """
+    Save multiple transactions to Firestore with BATCH embedding generation.
+
+    MUCH faster than individual saves - generates all embeddings in 1 API call,
+    then writes all documents in a batch.
+
+    Args:
+        transactions: List of dicts with keys:
+            - date, description, amount, category, account, source, tags
+
+    Returns:
+        Number of transactions successfully saved
+    """
+    if not transactions:
+        return 0
+
+    print(f"[Transaction Batch] Processing {len(transactions)} transactions...")
+
+    # Step 1: Build text descriptions for all transactions
+    texts = []
+    for tx in transactions:
+        amount = tx.get("amount", 0)
+        amount_str = f"${abs(amount):.2f}"
+        desc = tx.get("description", "Unknown")
+        date = tx.get("date", "")
+        category = tx.get("category", "Other")
+        account = tx.get("account", "")
+
+        if amount < 0:
+            text = f"Spent {amount_str} at {desc} on {date}. Category: {category}. Account: {account}."
+        else:
+            text = f"Received {amount_str} from {desc} on {date}. Category: {category}. Account: {account}."
+        texts.append(text)
+
+    # Step 2: Generate ALL embeddings in ONE API call
+    print(f"[Transaction Batch] Generating {len(texts)} embeddings in batch...")
+    embeddings = generate_embeddings_batch(texts)
+
+    # Step 3: Build Memory objects and save to Firestore
+    created_at = datetime.now(EST).strftime("%Y-%m-%d %H:%M:%S EST")
+    saved_count = 0
+
+    if _USE_PRODUCTION:
+        try:
+            client = _get_firestore_client()
+            if not client:
+                print("[Transaction Batch] Failed to get Firestore client")
+                return 0
+
+            # Use Firestore batch write for efficiency
+            batch = client.batch()
+            batch_count = 0
+
+            for i, tx in enumerate(transactions):
+                memory_id = f"txn_{_generate_memory_id().replace('cortex_', '')}"
+
+                entities = {
+                    "date": tx.get("date", ""),
+                    "amount": tx.get("amount", 0),
+                    "category": tx.get("category", "Other"),
+                    "account": tx.get("account", ""),
+                    "source": tx.get("source", "Statement"),
+                    "merchant": tx.get("description", "Unknown"),
+                }
+                if tx.get("tags"):
+                    entities["tags"] = tx["tags"]
+
+                memory = Memory(
+                    id=memory_id,
+                    text=texts[i],
+                    memory_type=MemoryType.TRANSACTION,
+                    status=MemoryStatus.DONE,
+                    confidence=1.0,
+                    entities=entities,
+                    created_at=created_at,
+                    embedding=embeddings[i] if i < len(embeddings) else None,
+                )
+
+                doc_ref = client.collection(_COLLECTION_NAME).document(memory_id)
+                batch.set(doc_ref, _memory_to_firestore_dict(memory))
+                batch_count += 1
+
+                # Firestore batch limit is 500 writes
+                if batch_count >= 500:
+                    batch.commit()
+                    saved_count += batch_count
+                    print(f"[Transaction Batch] Committed {batch_count} documents")
+                    batch = client.batch()
+                    batch_count = 0
+
+            # Commit remaining
+            if batch_count > 0:
+                batch.commit()
+                saved_count += batch_count
+                print(f"[Transaction Batch] Committed final {batch_count} documents")
+
+            print(f"[Transaction Batch] Successfully saved {saved_count} transactions to Firestore")
+
+        except Exception as e:
+            print(f"[Transaction Batch] Error: {e}")
+            import traceback
+            traceback.print_exc()
+    else:
+        # Development mode - just count
+        saved_count = len(transactions)
+        print(f"[Transaction Batch] Dev mode - would have saved {saved_count} transactions")
+
+    return saved_count
 
 
 def _get_all_memories(limit: int = 100) -> List[Memory]:
@@ -1486,6 +1642,9 @@ IMPORTANT RULES:
         duplicates_found = 0
         receipts_matched = 0
 
+        # Collect transactions for batch Firestore save
+        firestore_batch = []
+
         # Get existing transactions to check for duplicates
         existing = get_transactions(
             start_date=statement_period.get("start_date"),
@@ -1496,6 +1655,27 @@ IMPORTANT RULES:
             # Create a key for duplicate detection: date + amount
             key = f"{tx.get('date')}|{tx.get('amount')}"
             existing_set.add(key)
+
+        # Pre-fetch all receipts for the statement period ONCE (avoids N API calls)
+        # Extend date range by 3 days on each side to account for fuzzy matching
+        from datetime import datetime, timedelta
+        try:
+            period_start = datetime.strptime(statement_period.get("start_date", ""), "%Y-%m-%d")
+            period_end = datetime.strptime(statement_period.get("end_date", ""), "%Y-%m-%d")
+            receipt_start = (period_start - timedelta(days=3)).strftime("%Y-%m-%d")
+            receipt_end = (period_end + timedelta(days=3)).strftime("%Y-%m-%d")
+        except ValueError:
+            # Fallback to None (will use per-transaction API calls)
+            receipt_start, receipt_end = None, None
+
+        cached_receipts = None
+        if receipt_start and receipt_end:
+            cached_receipts = get_transactions(
+                start_date=receipt_start,
+                end_date=receipt_end,
+                source="Receipt"
+            )
+            print(f"[CC Statement] Pre-fetched {len(cached_receipts)} receipts for matching")
 
         # Process each transaction
         for tx in transactions:
@@ -1520,10 +1700,10 @@ IMPORTANT RULES:
             # Track categories
             categories[tx_category] = categories.get(tx_category, 0) + abs(tx_amount)
 
-            # Try to match with existing receipts
+            # Try to match with existing receipts (using pre-fetched cache)
             matched = False
             receipt_link = ""
-            matching_receipt = find_matching_receipt(tx_date, tx_amount, tx_desc)
+            matching_receipt = find_matching_receipt(tx_date, tx_amount, tx_desc, cached_receipts)
             if matching_receipt:
                 matched = True
                 receipt_link = f"receipt:{matching_receipt.get('id', '')}"
@@ -1544,19 +1724,24 @@ IMPORTANT RULES:
                 notes=f"From {account_name} statement"
             )
 
-            # Save to Firestore for semantic search (async-friendly, non-blocking)
-            save_transaction_to_firestore(
-                date=tx_date,
-                description=tx_desc,
-                amount=tx_amount,
-                category=tx_category,
-                account=account_name,
-                source="CC",
-                tags=["credit_card", account_name.lower().replace(" ", "_")]
-            )
+            # Collect for batch Firestore save
+            firestore_batch.append({
+                "date": tx_date,
+                "description": tx_desc,
+                "amount": tx_amount,
+                "category": tx_category,
+                "account": account_name,
+                "source": "CC",
+                "tags": ["credit_card", account_name.lower().replace(" ", "_")]
+            })
 
             saved_count += 1
             existing_set.add(dup_key)  # Prevent duplicates within same statement
+
+        # Batch save all transactions to Firestore (1 API call for embeddings!)
+        if firestore_batch:
+            print(f"[CC Statement] Batch saving {len(firestore_batch)} transactions to Firestore...")
+            save_transactions_to_firestore_batch(firestore_batch)
 
         # Sort categories by amount
         sorted_categories = sorted(
@@ -1712,6 +1897,9 @@ IMPORTANT RULES:
         duplicates_found = 0
         receipts_matched = 0
 
+        # Collect transactions for batch Firestore save
+        firestore_batch = []
+
         # Get existing transactions to check for duplicates
         existing = get_transactions(
             start_date=statement_period.get("start_date"),
@@ -1721,6 +1909,27 @@ IMPORTANT RULES:
         for tx in existing:
             key = f"{tx.get('date')}|{tx.get('amount')}"
             existing_set.add(key)
+
+        # Pre-fetch all receipts for the statement period ONCE (avoids N API calls)
+        # Extend date range by 3 days on each side to account for fuzzy matching
+        from datetime import datetime, timedelta
+        try:
+            period_start = datetime.strptime(statement_period.get("start_date", ""), "%Y-%m-%d")
+            period_end = datetime.strptime(statement_period.get("end_date", ""), "%Y-%m-%d")
+            receipt_start = (period_start - timedelta(days=3)).strftime("%Y-%m-%d")
+            receipt_end = (period_end + timedelta(days=3)).strftime("%Y-%m-%d")
+        except ValueError:
+            # Fallback to None (will use per-transaction API calls)
+            receipt_start, receipt_end = None, None
+
+        cached_receipts = None
+        if receipt_start and receipt_end:
+            cached_receipts = get_transactions(
+                start_date=receipt_start,
+                end_date=receipt_end,
+                source="Receipt"
+            )
+            print(f"[Bank Statement] Pre-fetched {len(cached_receipts)} receipts for matching")
 
         # Process each transaction
         for tx in transactions:
@@ -1756,10 +1965,10 @@ IMPORTANT RULES:
             if tx_type == "transfer":
                 tags.append("transfer")
 
-            # Try to match with existing receipts
+            # Try to match with existing receipts (using pre-fetched cache)
             matched = False
             receipt_link = ""
-            matching_receipt = find_matching_receipt(tx_date, tx_amount, tx_desc)
+            matching_receipt = find_matching_receipt(tx_date, tx_amount, tx_desc, cached_receipts)
             if matching_receipt:
                 matched = True
                 receipt_link = f"receipt:{matching_receipt.get('id', '')}"
@@ -1780,20 +1989,25 @@ IMPORTANT RULES:
                 notes=f"From {account_name} statement"
             )
 
-            # Save to Firestore for semantic search
+            # Collect for batch Firestore save
             firestore_tags = ["bank", account_name.lower().replace(" ", "_")] + tags
-            save_transaction_to_firestore(
-                date=tx_date,
-                description=tx_desc,
-                amount=tx_amount,
-                category=tx_category,
-                account=account_name,
-                source="Bank",
-                tags=firestore_tags
-            )
+            firestore_batch.append({
+                "date": tx_date,
+                "description": tx_desc,
+                "amount": tx_amount,
+                "category": tx_category,
+                "account": account_name,
+                "source": "Bank",
+                "tags": firestore_tags
+            })
 
             saved_count += 1
             existing_set.add(dup_key)
+
+        # Batch save all transactions to Firestore (1 API call for embeddings!)
+        if firestore_batch:
+            print(f"[Bank Statement] Batch saving {len(firestore_batch)} transactions to Firestore...")
+            save_transactions_to_firestore_batch(firestore_batch)
 
         # Sort categories by amount
         sorted_categories = sorted(
@@ -1880,7 +2094,8 @@ def _fuzzy_match_score(s1: str, s2: str) -> float:
 def find_matching_receipt(
     date: str,
     amount: float,
-    description: str
+    description: str,
+    cached_receipts: list = None
 ) -> dict | None:
     """
     Find a receipt that matches a credit card or bank transaction.
@@ -1894,6 +2109,7 @@ def find_matching_receipt(
         date: Transaction date (YYYY-MM-DD)
         amount: Transaction amount
         description: Merchant/transaction description
+        cached_receipts: Optional pre-fetched list of receipts (avoids API calls in loops)
 
     Returns:
         Matching receipt dict with id and match_score, or None
@@ -1907,16 +2123,26 @@ def find_matching_receipt(
         # Parse transaction date
         tx_date = datetime.strptime(date, "%Y-%m-%d")
 
-        # Search for receipts within date range (±3 days)
-        start_date = (tx_date - timedelta(days=3)).strftime("%Y-%m-%d")
-        end_date = (tx_date + timedelta(days=3)).strftime("%Y-%m-%d")
-
-        # Get existing receipts (source=Receipt)
-        receipts = get_transactions(
-            start_date=start_date,
-            end_date=end_date,
-            source="Receipt"
-        )
+        # Use cached receipts if provided (batch optimization)
+        if cached_receipts is not None:
+            # Filter cached receipts by date range (±3 days)
+            receipts = []
+            for r in cached_receipts:
+                try:
+                    r_date = datetime.strptime(r.get("date", ""), "%Y-%m-%d")
+                    if abs((tx_date - r_date).days) <= 3:
+                        receipts.append(r)
+                except ValueError:
+                    pass
+        else:
+            # Fallback: fetch from API (for single-transaction use)
+            start_date = (tx_date - timedelta(days=3)).strftime("%Y-%m-%d")
+            end_date = (tx_date + timedelta(days=3)).strftime("%Y-%m-%d")
+            receipts = get_transactions(
+                start_date=start_date,
+                end_date=end_date,
+                source="Receipt"
+            )
 
         if not receipts:
             print(f"[Match] No receipts found in date range")

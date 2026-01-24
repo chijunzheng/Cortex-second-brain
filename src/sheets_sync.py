@@ -1480,7 +1480,9 @@ def is_file_processed(file_hash: str) -> bool:
     try:
         service = _get_sheets_service()
         if not service:
-            return False
+            # FAIL-SAFE: Assume processed to prevent duplicate processing
+            print(f"[Sheets] No service available, assuming file processed (fail-safe)")
+            return True
 
         _ensure_spreadsheet_setup()
 
@@ -1499,8 +1501,11 @@ def is_file_processed(file_hash: str) -> bool:
         return False
 
     except Exception as e:
+        # FAIL-SAFE: On ANY error (including 429 rate limits), assume file was processed
+        # This prevents duplicate processing storms. User can resend file if needed.
         print(f"[Sheets] Error checking processed file: {e}")
-        return False
+        print(f"[Sheets] FAIL-SAFE: Assuming file processed to prevent duplicates")
+        return True
 
 
 def record_processed_file(

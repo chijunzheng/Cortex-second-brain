@@ -46,11 +46,11 @@ gcloud run deploy ${SERVICE_NAME} \
     --region ${REGION} \
     --allow-unauthenticated \
     --set-env-vars "ENVIRONMENT=production,PROJECT_ID=${PROJECT_ID},CORTEX_SPREADSHEET_ID=1l74mNiwMZqxPKZJW3rcLnFqmkGGIunbbi8-9zYAbNtc,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=us-central1,TELEGRAM_BOT_TOKEN=8238102807:AAF1ks6BJRwnODFZBkMCg8nIJscHSNK6ENo" \
-    --memory 512Mi \
+    --memory 1Gi \
     --cpu 1 \
     --min-instances 0 \
     --max-instances 10 \
-    --timeout 60s
+    --timeout 120s
 
 # Get the service URL
 echo ""
