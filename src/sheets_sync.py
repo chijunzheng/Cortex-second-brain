@@ -368,46 +368,41 @@ def append_to_master_index(memory, allow_retry: bool = True) -> bool:
     if _USE_REAL_SHEETS and _SPREADSHEET_ID:
         try:
             _ensure_spreadsheet_setup()
-            service = _get_sheets_service()
 
-            if service:
-                # Append row to sheet with enhanced data
-                values = [[
-                    row_data["ID"],
-                    row_data["Date"],
-                    row_data["Type"],
-                    row_data["Domain"],
-                    row_data["Summary"],
-                    row_data["Text"],
-                    row_data["Status"],
-                    row_data["Priority"],
-                    row_data["Entities"],
-                    row_data["Tags"],
-                    row_data["Expires"],
-                ]]
+            # Insert at top (row 2) instead of appending at bottom
+            values = [
+                row_data["ID"],
+                row_data["Date"],
+                row_data["Type"],
+                row_data["Domain"],
+                row_data["Summary"],
+                row_data["Text"],
+                row_data["Status"],
+                row_data["Priority"],
+                row_data["Entities"],
+                row_data["Tags"],
+                row_data["Expires"],
+            ]
 
-                print(f"[Sheets] Appending row for {row_data['ID']}: {row_data['Summary'] or row_data['Text'][:50]}...")
+            print(f"[Sheets] Inserting row for {row_data['ID']}: {row_data['Summary'] or row_data['Text'][:50]}...")
 
-                service.spreadsheets().values().append(
-                    spreadsheetId=_SPREADSHEET_ID,
-                    range=f"{MASTER_INDEX_SHEET}!A:K",
-                    valueInputOption='RAW',
-                    insertDataOption='INSERT_ROWS',
-                    body={'values': values}
-                ).execute()
+            success = _insert_row_at_top(MASTER_INDEX_SHEET, values, 11)  # 11 columns A-K
 
-                print(f"[Sheets] Successfully appended {row_data['ID']}")
+            if success:
+                print(f"[Sheets] Successfully inserted {row_data['ID']} at top")
                 return True
+            else:
+                raise SheetsError("Insert at top failed")
 
         except Exception as e:
-            print(f"[Sheets] Append error: {e}")
+            print(f"[Sheets] Insert error: {e}")
             if allow_retry:
                 _sheets_retry_queue.append({
                     "operation": "append",
                     "memory": memory,
                     "timestamp": time.time()
                 })
-            raise SheetsError(f"Failed to append to Sheets: {e}")
+            raise SheetsError(f"Failed to insert to Sheets: {e}")
 
     # Development: Use in-memory store
     print(f"[Sheets-Dev] Storing {row_data['ID']}: {row_data['Summary'] or row_data['Text'][:50]}...")
@@ -582,26 +577,18 @@ def log_action(input_text: str, action: str, confidence: float, latency_ms: int)
     if _USE_REAL_SHEETS and _SPREADSHEET_ID:
         try:
             _ensure_spreadsheet_setup()
-            service = _get_sheets_service()
 
-            if service:
-                values = [[
-                    log_entry["Timestamp"],
-                    log_entry["Input"],
-                    log_entry["Action"],
-                    log_entry["Confidence"],
-                    log_entry["Latency"],
-                ]]
+            # Insert at top (row 2) instead of appending at bottom
+            values = [
+                log_entry["Timestamp"],
+                log_entry["Input"],
+                log_entry["Action"],
+                log_entry["Confidence"],
+                log_entry["Latency"],
+            ]
 
-                service.spreadsheets().values().append(
-                    spreadsheetId=_SPREADSHEET_ID,
-                    range=f"{SYSTEM_LOGS_SHEET}!A:E",
-                    valueInputOption='RAW',
-                    insertDataOption='INSERT_ROWS',
-                    body={'values': values}
-                ).execute()
-
-                return True
+            _insert_row_at_top(SYSTEM_LOGS_SHEET, values, 5)  # 5 columns A-E
+            return True
 
         except Exception as e:
             print(f"[Sheets] Log error: {e}")
@@ -639,28 +626,25 @@ def append_receipt(date: str, store: str, total: str, category: str) -> bool:
     if _USE_REAL_SHEETS and _SPREADSHEET_ID:
         try:
             _ensure_spreadsheet_setup()
-            service = _get_sheets_service()
 
-            if service:
-                values = [[
-                    receipt_entry["Date"],
-                    receipt_entry["Store"],
-                    receipt_entry["Total"],
-                    receipt_entry["Category"],
-                ]]
+            # Insert at top (row 2) instead of appending at bottom
+            values = [
+                receipt_entry["Date"],
+                receipt_entry["Store"],
+                receipt_entry["Total"],
+                receipt_entry["Category"],
+            ]
 
-                print(f"[Sheets] Appending receipt: {store} - {total}")
+            print(f"[Sheets] Inserting receipt: {store} - {total}")
 
-                service.spreadsheets().values().append(
-                    spreadsheetId=_SPREADSHEET_ID,
-                    range=f"{RECEIPTS_SHEET}!A:D",
-                    valueInputOption='RAW',
-                    insertDataOption='INSERT_ROWS',
-                    body={'values': values}
-                ).execute()
+            success = _insert_row_at_top(RECEIPTS_SHEET, values, 4)  # 4 columns A-D
 
-                print(f"[Sheets] Receipt saved successfully")
+            if success:
+                print(f"[Sheets] Receipt saved successfully at top")
                 return True
+            else:
+                print(f"[Sheets] Receipt insert failed")
+                return False
 
         except Exception as e:
             print(f"[Sheets] Receipt error: {e}")
@@ -686,3 +670,82 @@ def clear_receipts_store() -> None:
 def get_sheet_client():
     """Get the Google Sheets API service."""
     return _get_sheets_service()
+
+
+def _get_sheet_id(service, sheet_name: str) -> int | None:
+    """Get the sheet ID for a given sheet name."""
+    try:
+        spreadsheet = service.spreadsheets().get(
+            spreadsheetId=_SPREADSHEET_ID
+        ).execute()
+
+        for sheet in spreadsheet.get('sheets', []):
+            if sheet['properties']['title'] == sheet_name:
+                return sheet['properties']['sheetId']
+        return None
+    except Exception:
+        return None
+
+
+def _insert_row_at_top(sheet_name: str, values: list, num_columns: int) -> bool:
+    """
+    Insert a new row at the top of a sheet (row 2, after header).
+
+    This is more useful than appending to bottom because:
+    - Most recent entries appear first
+    - Easier to see recent activity without scrolling
+
+    Args:
+        sheet_name: Name of the sheet (e.g., "Master_Index")
+        values: List of values to insert
+        num_columns: Number of columns (for range calculation)
+
+    Returns:
+        True if successful
+    """
+    if not _USE_REAL_SHEETS or not _SPREADSHEET_ID:
+        return False
+
+    service = _get_sheets_service()
+    if not service:
+        return False
+
+    try:
+        # Get the sheet ID
+        sheet_id = _get_sheet_id(service, sheet_name)
+        if sheet_id is None:
+            return False
+
+        # Step 1: Insert a blank row at row 2 (index 1, after header at index 0)
+        service.spreadsheets().batchUpdate(
+            spreadsheetId=_SPREADSHEET_ID,
+            body={
+                'requests': [{
+                    'insertDimension': {
+                        'range': {
+                            'sheetId': sheet_id,
+                            'dimension': 'ROWS',
+                            'startIndex': 1,  # Row 2 (0-indexed)
+                            'endIndex': 2
+                        },
+                        'inheritFromBefore': False
+                    }
+                }]
+            }
+        ).execute()
+
+        # Step 2: Update the new row with data
+        # Column letter for end (A=1, K=11, etc.)
+        end_col = chr(ord('A') + num_columns - 1)
+        service.spreadsheets().values().update(
+            spreadsheetId=_SPREADSHEET_ID,
+            range=f"{sheet_name}!A2:{end_col}2",
+            valueInputOption='RAW',
+            body={'values': [values]}
+        ).execute()
+
+        return True
+
+    except Exception as e:
+        print(f"[Sheets] Insert at top error: {e}")
+        return False

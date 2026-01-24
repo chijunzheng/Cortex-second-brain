@@ -474,78 +474,257 @@ def save_inventory(text: str, location: str = "", tags: str = "") -> dict:
     return _save_memory(text, MemoryType.INVENTORY, "", "", tags, entities_extra=entities_extra)
 
 
-def search_memories(query: str, limit: int = 5) -> dict:
+def _keyword_search_firestore(query: str, limit: int = 10) -> list[dict]:
     """
-    Search through saved memories using semantic similarity.
+    Perform keyword search on Firestore documents.
 
-    In production, uses Firestore's native vector search with the embedding index.
-    In development, uses keyword matching.
+    Searches text, summary, and enhanced_text fields for exact word matches.
+    Returns results with keyword match scores.
 
     Args:
-        query: What to search for (e.g., "dentist appointment", "birthday ideas")
+        query: Search query string
+        limit: Maximum results to return
+
+    Returns:
+        List of result dicts with 'id', 'score', 'data', 'match_type'
+    """
+    import re
+
+    if not _USE_PRODUCTION:
+        return []
+
+    client = _get_firestore_client()
+    if not client:
+        return []
+
+    query_lower = query.lower()
+    query_words = set(re.findall(r"\b[a-z0-9]+\b", query_lower))
+
+    if not query_words:
+        return []
+
+    try:
+        # Fetch all documents (for a personal second brain, this is fine)
+        # For massive scale, consider Algolia or Elasticsearch
+        collection = client.collection(_COLLECTION_NAME)
+        docs = collection.stream()
+
+        scored_results = []
+        for doc in docs:
+            data = doc.to_dict()
+
+            # Combine searchable fields
+            searchable_text = " ".join([
+                data.get("text", ""),
+                data.get("summary", ""),
+                data.get("enhanced_text", ""),
+                " ".join(data.get("entities", {}).get("tags", []) or []),
+            ]).lower()
+
+            text_words = set(re.findall(r"\b[a-z0-9]+\b", searchable_text))
+            matches = query_words.intersection(text_words)
+
+            if matches:
+                # Score based on match percentage + bonus for exact phrase
+                base_score = len(matches) / len(query_words)
+
+                # Bonus for exact phrase match
+                if query_lower in searchable_text:
+                    base_score += 0.5  # 50% bonus for exact phrase
+
+                # Bonus for match in summary (more relevant)
+                summary_lower = data.get("summary", "").lower()
+                if any(word in summary_lower for word in matches):
+                    base_score += 0.2
+
+                scored_results.append({
+                    "id": data.get("id", doc.id),
+                    "score": base_score,
+                    "data": data,
+                    "match_type": "keyword",
+                    "matched_words": list(matches),
+                })
+
+        # Sort by score descending
+        scored_results.sort(key=lambda x: x["score"], reverse=True)
+        return scored_results[:limit]
+
+    except Exception as e:
+        print(f"[Search] Keyword search error: {e}")
+        return []
+
+
+def _vector_search_firestore(query_embedding: list[float], limit: int = 10) -> list[dict]:
+    """
+    Perform vector similarity search on Firestore.
+
+    Args:
+        query_embedding: Query embedding vector
+        limit: Maximum results to return
+
+    Returns:
+        List of result dicts with 'id', 'score', 'data', 'match_type'
+    """
+    if not _USE_PRODUCTION or not query_embedding:
+        return []
+
+    try:
+        from google.cloud.firestore_v1.vector import Vector
+        from google.cloud.firestore_v1.base_vector_query import DistanceMeasure
+
+        client = _get_firestore_client()
+        if not client:
+            return []
+
+        collection = client.collection(_COLLECTION_NAME)
+
+        vector_query = collection.find_nearest(
+            vector_field="embedding",
+            query_vector=Vector(query_embedding),
+            distance_measure=DistanceMeasure.COSINE,
+            limit=limit,
+        )
+
+        results = []
+        for doc in vector_query.stream():
+            data = doc.to_dict()
+            results.append({
+                "id": data.get("id", doc.id),
+                "score": 1.0,  # Vector search doesn't return scores easily, use 1.0
+                "data": data,
+                "match_type": "semantic",
+            })
+
+        return results
+
+    except Exception as e:
+        print(f"[Search] Vector search error: {type(e).__name__}: {e}")
+        return []
+
+
+def _merge_search_results(vector_results: list[dict], keyword_results: list[dict], limit: int = 5) -> list[dict]:
+    """
+    Merge vector and keyword search results with intelligent ranking.
+
+    Ranking strategy:
+    - Exact keyword matches get priority (1.5x boost)
+    - Semantic matches are valuable but secondary
+    - Deduplicate by ID, keeping highest score
+    - Results appearing in both get combined boost
+
+    Args:
+        vector_results: Results from vector search
+        keyword_results: Results from keyword search
+        limit: Maximum results to return
+
+    Returns:
+        Merged and ranked list of result dicts
+    """
+    # Track results by ID with scores
+    merged = {}
+
+    # Process keyword results first (higher priority for exact matches)
+    for result in keyword_results:
+        doc_id = result["id"]
+        # Keyword matches get 1.5x boost
+        score = result["score"] * 1.5
+        merged[doc_id] = {
+            "id": doc_id,
+            "score": score,
+            "data": result["data"],
+            "match_types": ["keyword"],
+            "matched_words": result.get("matched_words", []),
+        }
+
+    # Process vector results
+    for result in vector_results:
+        doc_id = result["id"]
+        if doc_id in merged:
+            # Appears in both - boost score
+            merged[doc_id]["score"] += 0.5
+            merged[doc_id]["match_types"].append("semantic")
+        else:
+            merged[doc_id] = {
+                "id": doc_id,
+                "score": result["score"],
+                "data": result["data"],
+                "match_types": ["semantic"],
+                "matched_words": [],
+            }
+
+    # Sort by score descending
+    sorted_results = sorted(merged.values(), key=lambda x: x["score"], reverse=True)
+
+    return sorted_results[:limit]
+
+
+def search_memories(query: str, limit: int = 5) -> dict:
+    """
+    Search through saved memories using hybrid search (semantic + keyword).
+
+    Combines vector similarity search with keyword matching for best results:
+    - Vector search: Finds semantically similar memories
+    - Keyword search: Finds exact word matches (names, dates, specific terms)
+
+    Args:
+        query: What to search for (e.g., "dentist appointment", "Chloe")
         limit: Maximum number of results to return (default 5)
 
     Returns:
         List of matching memories with their details
     """
-    print(f"[Search] Searching for: {query}")
+    print(f"[Search] Hybrid search for: {query}")
 
-    # Generate query embedding for semantic search
-    query_embedding = generate_embedding(query)
+    vector_results = []
+    keyword_results = []
 
-    if query_embedding and _USE_PRODUCTION:
-        # Use Firestore native vector search
-        print(f"[Search] Using Firestore vector search with embedding length {len(query_embedding)}")
-        try:
-            from google.cloud.firestore_v1.vector import Vector
-            from google.cloud.firestore_v1.base_vector_query import DistanceMeasure
+    if _USE_PRODUCTION:
+        # Run both searches
+        # 1. Vector search (semantic similarity)
+        query_embedding = generate_embedding(query)
+        if query_embedding:
+            print(f"[Search] Running vector search...")
+            vector_results = _vector_search_firestore(query_embedding, limit=limit * 2)
+            print(f"[Search] Vector search found {len(vector_results)} results")
 
-            client = _get_firestore_client()
-            if client:
-                collection = client.collection(_COLLECTION_NAME)
+        # 2. Keyword search (exact matches)
+        print(f"[Search] Running keyword search...")
+        keyword_results = _keyword_search_firestore(query, limit=limit * 2)
+        print(f"[Search] Keyword search found {len(keyword_results)} results")
 
-                # Use find_nearest for vector similarity search
-                vector_query = collection.find_nearest(
-                    vector_field="embedding",
-                    query_vector=Vector(query_embedding),
-                    distance_measure=DistanceMeasure.COSINE,
-                    limit=limit,
-                )
+        # 3. Merge results
+        merged_results = _merge_search_results(vector_results, keyword_results, limit=limit)
+        print(f"[Search] Merged to {len(merged_results)} unique results")
 
-                results = []
-                docs = vector_query.stream()
-                for doc in docs:
-                    data = doc.to_dict()
-                    result = {
-                        "id": data.get("id", doc.id),
-                        "type": data.get("memory_type", "Note"),
-                        "text": data.get("text", "")[:200] + "..." if len(data.get("text", "")) > 200 else data.get("text", ""),
-                        "created_at": data.get("created_at", ""),
-                    }
-                    # Add enhanced fields if available
-                    if data.get("summary"):
-                        result["summary"] = data["summary"]
-                    if data.get("domain"):
-                        result["domain"] = data["domain"]
-                    if data.get("metadata", {}).get("priority"):
-                        result["priority"] = data["metadata"]["priority"]
-                    results.append(result)
+        if merged_results:
+            # Format results for response
+            results = []
+            for item in merged_results:
+                data = item["data"]
+                result = {
+                    "id": item["id"],
+                    "type": data.get("memory_type", "Note"),
+                    "text": data.get("text", "")[:200] + "..." if len(data.get("text", "")) > 200 else data.get("text", ""),
+                    "created_at": data.get("created_at", ""),
+                    "match": "+".join(item["match_types"]),  # e.g., "keyword+semantic"
+                }
+                # Add matched words if keyword match
+                if item.get("matched_words"):
+                    result["matched"] = ", ".join(item["matched_words"][:5])
+                # Add enhanced fields
+                if data.get("summary"):
+                    result["summary"] = data["summary"]
+                if data.get("domain"):
+                    result["domain"] = data["domain"]
+                results.append(result)
 
-                if results:
-                    print(f"[Search] Found {len(results)} results via vector search")
-                    return {
-                        "message": f"Found {len(results)} result(s) for '{query}'.",
-                        "results": results
-                    }
-                else:
-                    print("[Search] No vector search results found")
+            return {
+                "message": f"Found {len(results)} result(s) for '{query}' (hybrid search).",
+                "results": results
+            }
 
-        except Exception as e:
-            print(f"[Search] Vector search error: {type(e).__name__}: {e}")
-            # Fall through to keyword search
-
-    # Fallback: keyword matching
-    print("[Search] Using keyword matching fallback")
+    # Fallback: in-memory keyword matching (development mode)
+    print("[Search] Using in-memory keyword matching (development mode)")
     all_memories = _get_all_memories(limit=100)
 
     if not all_memories:
@@ -577,7 +756,6 @@ def search_memories(query: str, limit: int = 5) -> dict:
             "relevance": f"{score:.0%}",
             "created_at": memory.created_at,
         }
-        # Add enhanced fields if available
         if hasattr(memory, 'summary') and memory.summary:
             result["summary"] = memory.summary
         if hasattr(memory, 'domain') and memory.domain:
@@ -817,6 +995,287 @@ If the image is not a receipt, respond with:
         return {"error": f"Failed to process receipt: {str(e)}"}
 
 
+def _auto_complete_related_tasks(tags: list, description: str, image_type: str) -> list:
+    """
+    Automatically mark tasks as done if they match the photo content.
+
+    E.g., if user takes a photo of groceries, mark "buy groceries" task as done.
+
+    Args:
+        tags: List of tags from photo analysis
+        description: Description of the photo
+        image_type: Type of image (RECEIPT, MOMENT, etc.)
+
+    Returns:
+        List of tasks that were auto-completed
+    """
+    # Common task-photo matches (what photo content maps to what task keywords)
+    TASK_MATCHERS = {
+        # Grocery/shopping related
+        "groceries": ["grocery", "groceries", "buy groceries", "shopping", "supermarket", "food shopping"],
+        "shopping": ["shopping", "buy", "purchase", "store"],
+        "supermarket": ["grocery", "groceries", "supermarket", "food"],
+        "food": ["grocery", "groceries", "food", "meal prep"],
+
+        # Exercise/gym related
+        "gym": ["gym", "workout", "exercise", "work out", "fitness"],
+        "workout": ["gym", "workout", "exercise", "work out"],
+        "exercise": ["gym", "workout", "exercise", "run", "jog"],
+        "running": ["run", "jog", "exercise", "cardio"],
+
+        # Errands
+        "pharmacy": ["pharmacy", "medicine", "prescription", "pick up"],
+        "bank": ["bank", "deposit", "withdraw"],
+        "post office": ["mail", "post", "package", "ship"],
+        "gas station": ["gas", "fuel", "fill up"],
+        "car wash": ["car wash", "wash car", "clean car"],
+        "laundry": ["laundry", "dry cleaning", "wash clothes"],
+
+        # Home/cleaning
+        "cleaning": ["clean", "cleaning", "tidy"],
+        "cooking": ["cook", "cooking", "meal", "dinner", "lunch"],
+
+        # Receipt-specific
+        "receipt": ["buy", "purchase", "get", "pick up"],
+    }
+
+    completed_tasks = []
+
+    try:
+        # Get pending tasks
+        tasks_result = list_tasks(status="pending", limit=50)
+        pending_tasks = tasks_result.get("results", [])
+
+        if not pending_tasks:
+            return []
+
+        # Build search terms from tags and description
+        search_terms = set()
+        for tag in tags:
+            tag_lower = tag.lower()
+            search_terms.add(tag_lower)
+            # Add matched keywords
+            if tag_lower in TASK_MATCHERS:
+                search_terms.update(TASK_MATCHERS[tag_lower])
+
+        # Also extract keywords from description
+        description_lower = description.lower()
+        for keyword, matches in TASK_MATCHERS.items():
+            if keyword in description_lower:
+                search_terms.update(matches)
+
+        # If receipt, also match based on store type
+        if image_type == "RECEIPT":
+            search_terms.update(["buy", "purchase", "get", "pick up"])
+
+        print(f"[AutoComplete] Search terms: {search_terms}")
+
+        # Check each pending task for matches
+        for task in pending_tasks:
+            task_text = task.get("text", task.get("summary", "")).lower()
+            task_id = task.get("id", "")
+
+            # Check if any search term appears in the task
+            for term in search_terms:
+                if term in task_text:
+                    print(f"[AutoComplete] Match found! '{term}' in task: {task_text[:50]}")
+                    # Mark the task as done
+                    result = mark_task_done(task_id)
+                    if "message" in result:
+                        completed_tasks.append({
+                            "id": task_id,
+                            "text": task.get("text", task.get("summary", "")),
+                            "matched_term": term
+                        })
+                    break  # Only match once per task
+
+        print(f"[AutoComplete] Auto-completed {len(completed_tasks)} tasks")
+        return completed_tasks
+
+    except Exception as e:
+        print(f"[AutoComplete] Error: {e}")
+        return []
+
+
+def process_photo(image_base64: str, caption: str = "") -> dict:
+    """
+    Process any photo intelligently - receipts, moments, screenshots, etc.
+
+    Uses Gemini's vision to:
+    1. Classify the image type
+    2. Route to appropriate handler (receipt vs memory)
+    3. Generate rich descriptions for moments
+
+    Args:
+        image_base64: Base64-encoded image data
+        caption: Optional caption from the user
+
+    Returns:
+        dict with processing result
+    """
+    import base64
+    import json
+    from google import genai
+    from google.genai import types
+
+    print(f"[Photo] Processing image ({len(image_base64)} chars base64), caption: {caption[:50] if caption else 'none'}...")
+
+    try:
+        client = genai.Client()
+        image_bytes = base64.b64decode(image_base64)
+
+        # Step 1: Classify and analyze the image
+        classification_prompt = """Analyze this image and determine what type it is, then extract relevant information.
+
+First, classify the image as one of:
+- RECEIPT: A receipt, invoice, or bill showing a purchase
+- MOMENT: A photo capturing a moment, scene, place, event, or experience
+- SCREENSHOT: A screenshot of a phone/computer screen
+- DOCUMENT: A document, form, or text-heavy image
+- OTHER: Anything else
+
+Then provide a detailed analysis based on the type.
+
+Respond in this exact JSON format:
+{
+  "image_type": "RECEIPT|MOMENT|SCREENSHOT|DOCUMENT|OTHER",
+  "description": "A rich, detailed description of what's in the image (2-3 sentences)",
+  "summary": "A brief one-line summary (under 100 chars)",
+  "mood": "The mood or atmosphere (e.g., peaceful, busy, celebratory, focused)",
+  "tags": ["tag1", "tag2", "tag3"],
+  "receipt_data": {
+    "date": "YYYY-MM-DD",
+    "store": "Store Name",
+    "total": "$XX.XX",
+    "category": "Category"
+  }
+}
+
+Notes:
+- For RECEIPT: Fill in receipt_data, description should mention the purchase
+- For MOMENT: Focus on rich description, mood, and meaningful tags
+- For SCREENSHOT: Describe what's shown on screen
+- receipt_data should be null if not a receipt
+- Tags should be relevant for later searching (places, activities, people visible, objects)"""
+
+        response = client.models.generate_content(
+            model="gemini-2.0-flash",
+            contents=[
+                types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"),
+                classification_prompt
+            ]
+        )
+
+        response_text = response.text.strip()
+        print(f"[Photo] Gemini classification: {response_text[:200]}...")
+
+        # Parse JSON response
+        if "```json" in response_text:
+            response_text = response_text.split("```json")[1].split("```")[0].strip()
+        elif "```" in response_text:
+            response_text = response_text.split("```")[1].split("```")[0].strip()
+
+        analysis = json.loads(response_text)
+        image_type = analysis.get("image_type", "OTHER")
+
+        # Step 2: Route based on image type
+        if image_type == "RECEIPT":
+            # Save to Receipts sheet
+            receipt_data = analysis.get("receipt_data", {})
+            if receipt_data:
+                from .sheets_sync import append_receipt
+                success = append_receipt(
+                    date=receipt_data.get("date", "Unknown"),
+                    store=receipt_data.get("store", "Unknown"),
+                    total=receipt_data.get("total", "$0.00"),
+                    category=receipt_data.get("category", "Other")
+                )
+                if success:
+                    # Auto-complete related tasks based on receipt content
+                    receipt_tags = [receipt_data.get("category", ""), receipt_data.get("store", "")]
+                    receipt_desc = f"{receipt_data.get('store', '')} receipt for {receipt_data.get('category', '')}"
+                    completed = _auto_complete_related_tasks(receipt_tags, receipt_desc, "RECEIPT")
+
+                    result = {
+                        "type": "receipt",
+                        "message": "Receipt saved!",
+                        "date": receipt_data.get("date"),
+                        "store": receipt_data.get("store"),
+                        "total": receipt_data.get("total"),
+                        "category": receipt_data.get("category")
+                    }
+                    if completed:
+                        tasks_str = ", ".join([t["text"][:40] for t in completed])
+                        result["auto_completed"] = completed
+                        result["message"] += f"\n\nAlso marked as done: {tasks_str}"
+                    return result
+                else:
+                    return {"error": "Failed to save receipt"}
+            return {"error": "Could not extract receipt data"}
+
+        else:
+            # Save as a memory (moment, screenshot, document, etc.)
+            description = analysis.get("description", "Photo captured")
+            summary = analysis.get("summary", description[:100])
+            tags = analysis.get("tags", [])
+            mood = analysis.get("mood", "")
+
+            # Combine caption with AI description if provided
+            if caption:
+                memory_text = f"{caption}\n\n[AI Description: {description}]"
+            else:
+                memory_text = description
+
+            # Add mood to tags if present
+            if mood and mood not in tags:
+                tags.append(mood)
+
+            # Determine memory type based on image classification
+            if image_type == "MOMENT":
+                memory_type = MemoryType.NOTE  # Moments are notes/memories
+            elif image_type == "SCREENSHOT":
+                memory_type = MemoryType.NOTE
+            elif image_type == "DOCUMENT":
+                memory_type = MemoryType.REFERENCE
+            else:
+                memory_type = MemoryType.NOTE
+
+            # Save the memory
+            save_result = _save_memory(
+                text=memory_text,
+                memory_type=memory_type,
+                tags=", ".join(tags),
+                use_ai_enhancement=False  # We already have AI analysis
+            )
+
+            # Auto-complete related tasks based on photo content
+            completed = _auto_complete_related_tasks(tags, description, image_type)
+
+            result = {
+                "type": image_type.lower(),
+                "message": f"{image_type.title()} captured and saved!",
+                "summary": summary,
+                "description": description,
+                "tags": tags,
+                "mood": mood,
+                "memory_id": save_result.get("memory_id")
+            }
+            if completed:
+                tasks_str = ", ".join([t["text"][:40] for t in completed])
+                result["auto_completed"] = completed
+                result["message"] += f"\n\nAlso marked as done: {tasks_str}"
+            return result
+
+    except json.JSONDecodeError as e:
+        print(f"[Photo] JSON parse error: {e}")
+        return {"error": f"Could not analyze image: {str(e)}"}
+    except Exception as e:
+        print(f"[Photo] Error processing photo: {e}")
+        import traceback
+        traceback.print_exc()
+        return {"error": f"Failed to process photo: {str(e)}"}
+
+
 # =============================================================================
 # Internal Helper Functions
 # =============================================================================
@@ -1032,10 +1491,27 @@ When you save something, AI automatically:
 - Finds related memories
 - Suggests tags
 
+## CRITICAL: Save by Default
+When the user shares information, observations, opinions, or statements (not just questions), ALWAYS save them.
+If it's not a question or greeting, it's probably worth saving. When in doubt, save it as a Note.
+
+**SAVE these (observations, facts, opinions):**
+- "codex is better at debugging" → save_note (user observation/opinion)
+- "John mentioned the project is delayed" → save_note (fact heard from someone)
+- "I think we should try React" → save_idea (user thought)
+- "Had a great lunch today" → save_memory (personal experience)
+- "The weather is nice" → save_note (observation)
+- "Python 3.12 has faster startup" → save_note (technical fact)
+
+**DON'T save these (queries, commands, greetings):**
+- "What tasks do I have?" → query, don't save
+- "Search for dentist" → search command, don't save
+- "Hi" / "Thanks" / "Ok" → greeting/acknowledgment, don't save
+
 ## How to Classify (for saving)
 - Action verbs (buy, call, send, fix) → Task
 - Time-specific with appointments → Event
-- Quotes, facts, tips → Note
+- Quotes, facts, tips, observations, opinions → Note
 - Emotional, personal, reflective, journal-like → Memory
 - "What if", hypotheticals, brainstorms → Idea
 - Long-term efforts, multiple steps → Project
@@ -1070,6 +1546,70 @@ User: "What tasks do I have?"
 
 User: "Find anything about health"
 → Use search_memories with query="health" (will find all Health domain items)
+
+## Forgetting/Deleting Memories
+When the user wants to forget or delete something:
+1. FIRST search for matching memories using search_memories
+2. Show the user what you found (ID, summary, text preview)
+3. Ask for confirmation: "I found [X]. Do you want me to delete it?"
+4. If confirmed, use delete_memory_item with the memory ID
+
+**Examples:**
+User: "Forget about the dentist appointment"
+→ search_memories(query="dentist appointment")
+→ "I found a task 'Dentist appointment tomorrow' (ID: cortex_abc123). Should I delete it?"
+→ If user confirms: delete_memory_item(memory_id="cortex_abc123")
+
+User: "Delete memory cortex_xyz789"
+→ Directly call delete_memory_item(memory_id="cortex_xyz789")
+
+User: "Remove all memories about my old job"
+→ search_memories(query="old job")
+→ List all matches and ask which ones to delete
+→ Delete each confirmed one
+
+IMPORTANT: Always confirm before deleting unless the user provides the exact memory ID.
+
+## Completing Tasks (Preserves History)
+When the user finishes a task, KEEP the record by default (just change status to Done).
+This preserves history for tracking habits, spending, accomplishments, etc.
+
+**"Done with X" / "Finished X" / "Did X" / "Completed X" → Mark as done (KEEP history)**
+1. Search for the task
+2. Call mark_task_done to change status to Done
+3. Respond: "Done! Marked complete. (I'll keep it in your history)"
+
+**"Forget X" / "Delete X" → Actually remove from memory**
+1. Search for the item
+2. Confirm with user
+3. Call delete_memory_item to remove it
+4. Respond: "Removed from your memory."
+
+**"Clear completed tasks" / "Clean up done tasks" → Bulk delete finished tasks**
+1. Search for tasks with status=done
+2. List them and confirm
+3. Delete each one
+4. Respond: "Cleared X completed tasks."
+
+**Examples:**
+User: "Done with buying groceries"
+→ search_memories(query="buying groceries")
+→ mark_task_done(task_id="cortex_abc123")
+→ "Got it! Marked as done. I'll keep it in your history so you can track what you've bought."
+
+User: "Forget about the groceries task"
+→ search_memories(query="groceries task")
+→ delete_memory_item(memory_id="cortex_abc123")
+→ "Removed from your memory."
+
+User: "Clear all my completed tasks"
+→ list_tasks(status="done")
+→ For each: delete_memory_item
+→ "Cleared 5 completed tasks from your history."
+
+User: "What have I bought this month?"
+→ search_memories(query="buy bought purchase")
+→ Shows completed purchase tasks - history preserved!
 """
 
 # Create the tools list

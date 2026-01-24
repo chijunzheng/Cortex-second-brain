@@ -81,7 +81,7 @@ def telegram_webhook():
     Processes messages through the Cortex AI agent.
     Handles both text messages and photo messages (for receipt scanning).
     """
-    from .cortex_agent import process_message, process_receipt
+    from .cortex_agent import process_message, process_photo
     from .telegram_bot import send_message, download_photo
     from .sheets_sync import log_action
     import base64
@@ -98,11 +98,13 @@ def telegram_webhook():
     if not chat_id:
         return jsonify({"ok": True}), 200
 
-    # Check if this is a photo message (receipt scanning)
+    # Check if this is a photo message
     photo = message.get("photo")
     if photo:
-        print(f"[Cortex] Received photo from {chat_id}, processing as receipt...")
-        send_message(chat_id, "Processing your receipt...")
+        # Get optional caption from the photo message
+        caption = message.get("caption", "")
+        print(f"[Cortex] Received photo from {chat_id}, caption: {caption[:50] if caption else 'none'}...")
+        send_message(chat_id, "Analyzing your photo...")
 
         try:
             # Download the photo
@@ -111,36 +113,58 @@ def telegram_webhook():
                 send_message(chat_id, "Sorry, I couldn't download the image. Please try again.")
                 return jsonify({"ok": True}), 200
 
-            # Convert to base64 and process
+            # Convert to base64 and process with unified handler
             image_base64 = base64.b64encode(photo_bytes).decode('utf-8')
-            result = process_receipt(image_base64)
+            result = process_photo(image_base64, caption=caption)
 
             latency_ms = int((time.time() - start_time) * 1000)
 
             if "error" in result:
-                send_message(chat_id, f"Could not process receipt: {result['error']}")
-                log_action("Receipt photo", f"Error: {result['error'][:50]}", 0.0, latency_ms)
+                send_message(chat_id, f"Could not process photo: {result['error']}")
+                log_action("Photo", f"Error: {result['error'][:50]}", 0.0, latency_ms)
             else:
-                # Format nice response
-                response = (
-                    f"Receipt saved!\n\n"
-                    f"Store: {result.get('store', 'Unknown')}\n"
-                    f"Date: {result.get('date', 'Unknown')}\n"
-                    f"Total: {result.get('total', '$0.00')}\n"
-                    f"Category: {result.get('category', 'Other')}"
-                )
-                send_message(chat_id, response)
-                log_action("Receipt photo", f"Saved: {result.get('store')} - {result.get('total')}", 1.0, latency_ms)
+                # Format response based on type
+                photo_type = result.get("type", "unknown")
 
-            print(f"[Cortex] Receipt processed in {latency_ms}ms")
+                if photo_type == "receipt":
+                    response = (
+                        f"Receipt saved!\n\n"
+                        f"Store: {result.get('store', 'Unknown')}\n"
+                        f"Date: {result.get('date', 'Unknown')}\n"
+                        f"Total: {result.get('total', '$0.00')}\n"
+                        f"Category: {result.get('category', 'Other')}"
+                    )
+                else:
+                    # Moment, screenshot, document, etc.
+                    tags = result.get("tags", [])
+                    tags_str = ", ".join(tags[:5]) if tags else "none"
+                    mood = result.get("mood", "")
+
+                    response = (
+                        f"{result.get('message', 'Photo saved!')}\n\n"
+                        f"{result.get('description', '')}\n\n"
+                        f"Mood: {mood}\n"
+                        f"Tags: {tags_str}"
+                    )
+
+                # Add auto-completed tasks info if any
+                auto_completed = result.get("auto_completed", [])
+                if auto_completed:
+                    tasks_list = "\n".join([f"  ✓ {t['text'][:50]}" for t in auto_completed])
+                    response += f"\n\n🎯 Auto-completed tasks:\n{tasks_list}"
+
+                send_message(chat_id, response)
+                log_action(f"Photo ({photo_type})", f"Saved: {result.get('summary', '')[:50]}", 1.0, latency_ms)
+
+            print(f"[Cortex] Photo processed in {latency_ms}ms")
 
         except Exception as e:
-            print(f"[Cortex] Receipt error: {e}")
+            print(f"[Cortex] Photo error: {e}")
             import traceback
             traceback.print_exc()
-            send_message(chat_id, f"Sorry, I encountered an error processing the receipt: {str(e)[:100]}")
+            send_message(chat_id, f"Sorry, I encountered an error processing the photo: {str(e)[:100]}")
             latency_ms = int((time.time() - start_time) * 1000)
-            log_action("Receipt photo", f"Error: {str(e)[:50]}", 0.0, latency_ms)
+            log_action("Photo", f"Error: {str(e)[:50]}", 0.0, latency_ms)
 
         return jsonify({"ok": True}), 200
 
@@ -196,6 +220,155 @@ def run_migration():
     print(f"[Migration] Complete: {result}")
 
     return jsonify(result), 200
+
+
+# =============================================================================
+# Scheduled Digest Endpoints (triggered by Cloud Scheduler)
+# =============================================================================
+
+DIGEST_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "5240954069")
+
+
+@app.route("/digest/daily", methods=["POST", "GET"])
+def daily_digest():
+    """
+    Send daily digest of pending tasks and upcoming events.
+    Triggered by Cloud Scheduler at 8am daily.
+    """
+    from .cortex_agent import list_tasks, list_events
+    from .telegram_bot import send_message
+    from datetime import datetime, timezone, timedelta
+
+    print("[Digest] Generating daily digest...")
+
+    # Get pending tasks
+    tasks_result = list_tasks(status="pending", limit=20)
+    tasks = tasks_result.get("results", [])
+
+    # Get upcoming events
+    events_result = list_events(limit=10)
+    events = events_result.get("results", [])
+
+    # Build digest message
+    est = timezone(timedelta(hours=-5))
+    today = datetime.now(est).strftime("%A, %B %d")
+
+    lines = [f"☀️ Good morning! Here's your digest for {today}:", ""]
+
+    # Tasks section
+    if tasks:
+        lines.append(f"📋 *Pending Tasks ({len(tasks)}):*")
+        for i, task in enumerate(tasks[:10], 1):
+            text = task.get("text", task.get("summary", ""))[:60]
+            due = task.get("due_date", "")
+            due_str = f" (due: {due})" if due else ""
+            lines.append(f"  {i}. {text}{due_str}")
+        if len(tasks) > 10:
+            lines.append(f"  ... and {len(tasks) - 10} more")
+        lines.append("")
+    else:
+        lines.append("✅ No pending tasks - you're all caught up!")
+        lines.append("")
+
+    # Events section
+    if events:
+        lines.append(f"📅 *Upcoming Events ({len(events)}):*")
+        for event in events[:5]:
+            text = event.get("text", event.get("summary", ""))[:60]
+            date = event.get("due_date", event.get("date", ""))
+            lines.append(f"  • {text} ({date})")
+        lines.append("")
+
+    lines.append("Have a productive day! 💪")
+
+    message = "\n".join(lines)
+    print(f"[Digest] Sending daily digest to {DIGEST_CHAT_ID}")
+
+    send_message(int(DIGEST_CHAT_ID), message)
+
+    return jsonify({"status": "sent", "tasks": len(tasks), "events": len(events)}), 200
+
+
+@app.route("/digest/weekly", methods=["POST", "GET"])
+def weekly_digest():
+    """
+    Send weekly summary every Sunday at 10pm.
+    Shows accomplishments, pending items, and stats.
+    """
+    from .cortex_agent import list_tasks, search_memories
+    from .telegram_bot import send_message
+    from datetime import datetime, timezone, timedelta
+
+    print("[Digest] Generating weekly digest...")
+
+    est = timezone(timedelta(hours=-5))
+    now = datetime.now(est)
+
+    # Get completed tasks (accomplishments)
+    done_result = list_tasks(status="done", limit=50)
+    done_tasks = done_result.get("results", [])
+
+    # Get pending tasks
+    pending_result = list_tasks(status="pending", limit=50)
+    pending_tasks = pending_result.get("results", [])
+
+    # Get all memories saved this week (approximate)
+    all_memories = search_memories("", limit=100)
+    total_memories = len(all_memories.get("results", []))
+
+    # Build weekly summary
+    lines = [
+        f"📊 *Weekly Summary* - Week of {now.strftime('%B %d, %Y')}",
+        "",
+        "═══════════════════════════",
+        ""
+    ]
+
+    # Accomplishments
+    lines.append(f"🏆 *Completed This Week: {len(done_tasks)}*")
+    if done_tasks:
+        for task in done_tasks[:7]:
+            text = task.get("text", task.get("summary", ""))[:50]
+            lines.append(f"  ✓ {text}")
+        if len(done_tasks) > 7:
+            lines.append(f"  ... and {len(done_tasks) - 7} more!")
+    else:
+        lines.append("  No tasks completed yet")
+    lines.append("")
+
+    # Still pending
+    lines.append(f"📋 *Still Pending: {len(pending_tasks)}*")
+    if pending_tasks:
+        for task in pending_tasks[:5]:
+            text = task.get("text", task.get("summary", ""))[:50]
+            lines.append(f"  • {text}")
+        if len(pending_tasks) > 5:
+            lines.append(f"  ... and {len(pending_tasks) - 5} more")
+    else:
+        lines.append("  All clear! 🎉")
+    lines.append("")
+
+    # Stats
+    lines.append("📈 *Stats:*")
+    lines.append(f"  • Total memories: {total_memories}")
+    lines.append(f"  • Tasks completed: {len(done_tasks)}")
+    lines.append(f"  • Tasks pending: {len(pending_tasks)}")
+    completion_rate = (len(done_tasks) / (len(done_tasks) + len(pending_tasks)) * 100) if (done_tasks or pending_tasks) else 0
+    lines.append(f"  • Completion rate: {completion_rate:.0f}%")
+    lines.append("")
+
+    lines.append("Have a great week ahead! 🚀")
+
+    message = "\n".join(lines)
+    print(f"[Digest] Sending weekly digest to {DIGEST_CHAT_ID}")
+
+    send_message(int(DIGEST_CHAT_ID), message)
+
+    return jsonify({
+        "status": "sent",
+        "completed": len(done_tasks),
+        "pending": len(pending_tasks)
+    }), 200
 
 
 if __name__ == "__main__":

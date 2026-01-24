@@ -38,7 +38,7 @@ def _get_gemini_model():
         import vertexai
         from vertexai.generative_models import GenerativeModel
         vertexai.init(project=_PROJECT_ID, location="us-central1")
-        _gemini_model = GenerativeModel("gemini-2.0-flash")
+        _gemini_model = GenerativeModel("gemini-2.5-flash")
     return _gemini_model
 
 
@@ -72,7 +72,7 @@ Analyze the input and return a JSON object with these fields:
       {{"name": "Person Name", "relationship": "coworker|friend|family|doctor|null", "context": "mentioned|source|about|with"}}
     ],
     "amounts": [
-      {{"raw": "$5k", "value": 5000.0, "currency": "USD|EUR|null", "type": "spent|budget|price|percentage"}}
+      {{"raw": "$5k", "value": 5000.0, "currency": "CAD|USD|null", "type": "spent|budget|price|percentage"}}
     ],
     "locations": ["kitchen", "garage", "office"],
     "products": [

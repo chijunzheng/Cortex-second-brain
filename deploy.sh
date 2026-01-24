@@ -5,7 +5,7 @@
 set -e
 
 # Configuration
-PROJECT_ID="${PROJECT_ID:-steel-cairn-483919-c2}"
+PROJECT_ID="${PROJECT_ID:-cortex-485103}"
 REGION="${REGION:-us-central1}"
 SERVICE_NAME="${SERVICE_NAME:-cortex}"
 IMAGE_NAME="gcr.io/${PROJECT_ID}/${SERVICE_NAME}"
@@ -45,7 +45,7 @@ gcloud run deploy ${SERVICE_NAME} \
     --platform managed \
     --region ${REGION} \
     --allow-unauthenticated \
-    --set-env-vars "ENVIRONMENT=production,PROJECT_ID=${PROJECT_ID}" \
+    --set-env-vars "ENVIRONMENT=production,PROJECT_ID=${PROJECT_ID},CORTEX_SPREADSHEET_ID=1l74mNiwMZqxPKZJW3rcLnFqmkGGIunbbi8-9zYAbNtc,GOOGLE_GENAI_USE_VERTEXAI=true,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=us-central1,TELEGRAM_BOT_TOKEN=8238102807:AAF1ks6BJRwnODFZBkMCg8nIJscHSNK6ENo" \
     --memory 512Mi \
     --cpu 1 \
     --min-instances 0 \
