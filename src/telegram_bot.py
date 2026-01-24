@@ -115,6 +115,64 @@ def download_photo(photo_sizes: list) -> Optional[bytes]:
     return download_file(file_path)
 
 
+def download_document(document: dict) -> tuple[Optional[bytes], str, str]:
+    """
+    Download a document (PDF, etc.) from Telegram.
+
+    Args:
+        document: Document object from Telegram message
+
+    Returns:
+        Tuple of (file_bytes, filename, mime_type) or (None, "", "") if failed
+    """
+    if not document:
+        return None, "", ""
+
+    file_id = document.get("file_id")
+    filename = document.get("file_name", "document")
+    mime_type = document.get("mime_type", "application/octet-stream")
+
+    if not file_id:
+        return None, "", ""
+
+    print(f"[Telegram] Downloading document: {filename} ({mime_type})")
+
+    # Check file size (Telegram API limit is 20MB for bots)
+    file_size = document.get("file_size", 0)
+    if file_size > 20 * 1024 * 1024:
+        print(f"[Telegram] Document too large: {file_size} bytes")
+        return None, filename, mime_type
+
+    # Get file path
+    file_path = get_file_path(file_id)
+    if not file_path:
+        return None, filename, mime_type
+
+    # Download the file
+    file_bytes = download_file(file_path)
+    return file_bytes, filename, mime_type
+
+
+def is_pdf_document(document: dict) -> bool:
+    """Check if a document is a PDF."""
+    if not document:
+        return False
+    mime_type = document.get("mime_type", "")
+    filename = document.get("file_name", "")
+    return (
+        mime_type == "application/pdf" or
+        filename.lower().endswith(".pdf")
+    )
+
+
+def is_image_document(document: dict) -> bool:
+    """Check if a document is an image (sent as file)."""
+    if not document:
+        return False
+    mime_type = document.get("mime_type", "")
+    return mime_type.startswith("image/")
+
+
 def format_card_as_telegram(card_response: dict) -> str:
     """
     Convert a Google Chat card response to Telegram HTML format.

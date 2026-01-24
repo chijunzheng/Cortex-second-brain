@@ -2,7 +2,7 @@
   "project_name": "Cortex (Second Brain)",
   "created_at": "2026-01-21T00:00:00Z",
   "complexity": "simple",
-  "total_features": 62,
+  "total_features": 87,
   "features": [
     {
       "id": "F001",
@@ -974,6 +974,428 @@
         {"id": "T002", "description": "Send 'Add that to Kitchen project'", "status": "pending"},
         {"id": "T003", "description": "Verify 'that' resolved to the Task just saved", "status": "pending"},
         {"id": "T004", "description": "Verify Task now linked to Kitchen project", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F063",
+      "category": "analytics",
+      "name": "Spending analytics dashboard",
+      "description": "Analyze receipt data to show spending patterns by category, store, and time period with AI-generated insights",
+      "priority": 1,
+      "dependencies": ["F033"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Upload 10 receipts across different categories - verify category breakdown generated", "status": "pending"},
+        {"id": "T002", "description": "Ask 'How much did I spend this month?' - verify total calculated from receipts", "status": "pending"},
+        {"id": "T003", "description": "Ask 'Where do I spend the most?' - verify top store/category identified", "status": "pending"},
+        {"id": "T004", "description": "Verify spending trends over time (weekly/monthly comparison)", "status": "pending"},
+        {"id": "T005", "description": "Verify AI generates spending insight (e.g., 'You spent 30% more on dining this week')", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F064",
+      "category": "proactive",
+      "name": "Smart task reminders",
+      "description": "Proactively remind users about tasks approaching due dates or tasks that have been pending too long",
+      "priority": 1,
+      "dependencies": ["F002", "F026"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create task with due date tomorrow - verify reminder sent 24 hours before", "status": "pending"},
+        {"id": "T002", "description": "Create task with due date in 3 days - verify no premature reminder", "status": "pending"},
+        {"id": "T003", "description": "Create task pending for 7 days without due date - verify gentle nudge reminder", "status": "pending"},
+        {"id": "T004", "description": "Mark task as done - verify reminder cancelled", "status": "pending"},
+        {"id": "T005", "description": "Verify reminder includes task context and suggested action", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F065",
+      "category": "wellness",
+      "name": "Habit tracking",
+      "description": "Track recurring habits and behaviors by detecting patterns in completed tasks and activities",
+      "priority": 2,
+      "dependencies": ["F029", "F023"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Complete 'workout' task 3 times - verify habit detected and streak started", "status": "pending"},
+        {"id": "T002", "description": "Break streak by missing a day - verify streak reset notification", "status": "pending"},
+        {"id": "T003", "description": "Ask 'How is my workout habit?' - verify streak count and consistency shown", "status": "pending"},
+        {"id": "T004", "description": "Complete habit on schedule - verify encouragement message", "status": "pending"},
+        {"id": "T005", "description": "Detect new habit pattern automatically from task completion history", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F066",
+      "category": "proactive",
+      "name": "Memory lane anniversary notifications",
+      "description": "Surface memories from the same date in previous years with 'On this day' notifications",
+      "priority": 2,
+      "dependencies": ["F006", "F045"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create memory with date one year ago - verify 'On this day' notification on anniversary", "status": "pending"},
+        {"id": "T002", "description": "Ask 'What happened on this day?' - verify past memories from same date shown", "status": "pending"},
+        {"id": "T003", "description": "Verify notification includes memory preview and sentiment", "status": "pending"},
+        {"id": "T004", "description": "Multiple anniversaries on same day - verify all shown grouped", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F067",
+      "category": "retrieval",
+      "name": "Natural language date queries",
+      "description": "Support queries like 'what happened last month?' or 'show me February memories'",
+      "priority": 2,
+      "dependencies": ["F016", "F026"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Ask 'What happened last week?' - verify memories from past 7 days returned", "status": "pending"},
+        {"id": "T002", "description": "Ask 'Show me December 2025 memories' - verify date range filter applied", "status": "pending"},
+        {"id": "T003", "description": "Ask 'What did I do yesterday?' - verify yesterday's entries shown", "status": "pending"},
+        {"id": "T004", "description": "Ask 'Activities from last summer' - verify June-August range handled", "status": "pending"},
+        {"id": "T005", "description": "Verify results sorted chronologically within the date range", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F068",
+      "category": "wellness",
+      "name": "Mood tracking and sentiment trends",
+      "description": "Track emotional sentiment over time from Memory entries and provide wellness insights",
+      "priority": 2,
+      "dependencies": ["F006"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create 5 positive memories - verify sentiment stored correctly", "status": "pending"},
+        {"id": "T002", "description": "Ask 'How has my mood been?' - verify sentiment trend analysis returned", "status": "pending"},
+        {"id": "T003", "description": "Create negative memory - verify it's captured without judgment", "status": "pending"},
+        {"id": "T004", "description": "Verify weekly mood summary in digest", "status": "pending"},
+        {"id": "T005", "description": "Detect pattern of negative sentiment - verify gentle wellness suggestion", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F069",
+      "category": "automation",
+      "name": "Duplicate detection and merge suggestions",
+      "description": "Detect semantically similar memories and suggest merging or linking them",
+      "priority": 2,
+      "dependencies": ["F013", "F016"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create 'Buy milk' then 'Get milk from store' - verify duplicate detected", "status": "pending"},
+        {"id": "T002", "description": "Verify system suggests merging with similarity score", "status": "pending"},
+        {"id": "T003", "description": "Confirm merge - verify memories combined and old one archived", "status": "pending"},
+        {"id": "T004", "description": "Reject merge - verify both memories kept separately", "status": "pending"},
+        {"id": "T005", "description": "Threshold test: similar but distinct items should not trigger merge", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F070",
+      "category": "automation",
+      "name": "Bulk operations",
+      "description": "Support batch operations like marking multiple tasks done, archiving old items, or deleting by filter",
+      "priority": 2,
+      "dependencies": ["F022", "F023"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Ask 'Mark all grocery tasks as done' - verify batch update", "status": "pending"},
+        {"id": "T002", "description": "Ask 'Archive all completed tasks from last month' - verify batch archive", "status": "pending"},
+        {"id": "T003", "description": "Ask 'Delete all test memories' - verify confirmation before batch delete", "status": "pending"},
+        {"id": "T004", "description": "Verify batch operation summary shows count of affected items", "status": "pending"},
+        {"id": "T005", "description": "Verify undo available for batch operations within 30 seconds", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F071",
+      "category": "export",
+      "name": "Data export to JSON/CSV",
+      "description": "Export memories to JSON or CSV format for backup or external analysis",
+      "priority": 3,
+      "dependencies": ["F013", "F014"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Ask 'Export all my data' - verify JSON file generated", "status": "pending"},
+        {"id": "T002", "description": "Ask 'Export tasks to CSV' - verify CSV with task columns", "status": "pending"},
+        {"id": "T003", "description": "Ask 'Export last month' - verify date-filtered export", "status": "pending"},
+        {"id": "T004", "description": "Verify export includes all metadata (entities, domain, tags)", "status": "pending"},
+        {"id": "T005", "description": "Verify export file is downloadable via Telegram/Chat", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F072",
+      "category": "personalization",
+      "name": "Learning from corrections",
+      "description": "System learns from user corrections to improve future classifications",
+      "priority": 2,
+      "dependencies": ["F025"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "System classifies as Note, user changes to Task - verify correction stored", "status": "pending"},
+        {"id": "T002", "description": "Send similar input later - verify improved classification using learned pattern", "status": "pending"},
+        {"id": "T003", "description": "User corrects domain (Work -> Personal) - verify domain preference learned", "status": "pending"},
+        {"id": "T004", "description": "Ask 'What have you learned?' - verify summary of learned patterns", "status": "pending"},
+        {"id": "T005", "description": "Verify at least 3 corrections needed before pattern is applied", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F073",
+      "category": "analytics",
+      "name": "Productivity insights",
+      "description": "Analyze task completion patterns to provide productivity insights and suggestions",
+      "priority": 2,
+      "dependencies": ["F023", "F045"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Complete 20 tasks over 2 weeks - verify completion rate calculated", "status": "pending"},
+        {"id": "T002", "description": "Ask 'How productive am I?' - verify stats shown (tasks completed, avg time)", "status": "pending"},
+        {"id": "T003", "description": "Detect pattern of tasks completed on weekends - verify insight generated", "status": "pending"},
+        {"id": "T004", "description": "Many overdue tasks - verify suggestion to break down or reprioritize", "status": "pending"},
+        {"id": "T005", "description": "Verify productivity trends shown in weekly digest", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F074",
+      "category": "proactive",
+      "name": "Context-aware suggestions",
+      "description": "Suggest related memories, tasks, or ideas based on current context and recent activity",
+      "priority": 2,
+      "dependencies": ["F016", "F061"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Save task about 'kitchen renovation' - verify related project suggested", "status": "pending"},
+        {"id": "T002", "description": "Search for 'doctor' - verify related health memories suggested", "status": "pending"},
+        {"id": "T003", "description": "Save idea - verify semantically similar past ideas shown", "status": "pending"},
+        {"id": "T004", "description": "User frequently asks about 'John' - verify John's contact info suggested", "status": "pending"},
+        {"id": "T005", "description": "Verify suggestions respect domain boundaries (work suggestions during work hours)", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F075",
+      "category": "retrieval",
+      "name": "Timeline/calendar view",
+      "description": "Generate a chronological timeline of events and tasks for a given period",
+      "priority": 3,
+      "dependencies": ["F003", "F046"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Ask 'Show me this week's timeline' - verify chronological list generated", "status": "pending"},
+        {"id": "T002", "description": "Ask 'Calendar for January' - verify all events for month shown", "status": "pending"},
+        {"id": "T003", "description": "Verify tasks with due dates appear on correct day", "status": "pending"},
+        {"id": "T004", "description": "Verify memories with dates appear in timeline", "status": "pending"},
+        {"id": "T005", "description": "Verify timeline includes icons/colors for different memory types", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F076",
+      "category": "wellness",
+      "name": "Goal tracking with milestones",
+      "description": "Create and track goals with milestones, linking related tasks and measuring progress",
+      "priority": 2,
+      "dependencies": ["F007", "F030"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create goal 'Run a marathon' with milestones - verify goal and milestones saved", "status": "pending"},
+        {"id": "T002", "description": "Complete milestone task - verify progress percentage updated", "status": "pending"},
+        {"id": "T003", "description": "Ask 'How is my marathon goal?' - verify progress summary shown", "status": "pending"},
+        {"id": "T004", "description": "All milestones complete - verify goal marked as achieved with celebration", "status": "pending"},
+        {"id": "T005", "description": "Verify goal appears in weekly digest with progress bar", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F077",
+      "category": "capture",
+      "name": "Quick capture templates",
+      "description": "Pre-defined templates for common entries like workout logs, meal tracking, or meeting notes",
+      "priority": 3,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Send '/workout 30min running' - verify workout template applied", "status": "pending"},
+        {"id": "T002", "description": "Send '/meal lunch - salad, 400 cal' - verify meal logged with nutrition", "status": "pending"},
+        {"id": "T003", "description": "Send '/meeting Project sync with John' - verify meeting note template", "status": "pending"},
+        {"id": "T004", "description": "Ask 'Show my templates' - verify available templates listed", "status": "pending"},
+        {"id": "T005", "description": "Create custom template - verify it's saved for future use", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F078",
+      "category": "proactive",
+      "name": "Expiration and warranty tracking",
+      "description": "Track expiration dates for food, medicine, warranties and proactively remind before expiry",
+      "priority": 2,
+      "dependencies": ["F004", "F026"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Save 'Milk expires Jan 25' - verify expiration date extracted", "status": "pending"},
+        {"id": "T002", "description": "Ask 'What's expiring soon?' - verify items within 7 days shown", "status": "pending"},
+        {"id": "T003", "description": "Verify reminder sent 2 days before expiration", "status": "pending"},
+        {"id": "T004", "description": "Save warranty 'TV warranty until 2027' - verify tracked separately", "status": "pending"},
+        {"id": "T005", "description": "Expired item - verify marked as expired and removed from active inventory", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F079",
+      "category": "retrieval",
+      "name": "People graph and relationship context",
+      "description": "Build a graph of mentioned people with context about relationship and conversation history",
+      "priority": 3,
+      "dependencies": ["F027"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Save multiple notes about 'John' - verify person profile created", "status": "pending"},
+        {"id": "T002", "description": "Ask 'Tell me about John' - verify all John-related memories summarized", "status": "pending"},
+        {"id": "T003", "description": "Save 'John is Sarah's husband' - verify relationship link created", "status": "pending"},
+        {"id": "T004", "description": "Ask 'Who do I know at work?' - verify work-related people listed", "status": "pending"},
+        {"id": "T005", "description": "Verify birthday/anniversary reminders for people with known dates", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F080",
+      "category": "digest",
+      "name": "Daily digest with smart priorities",
+      "description": "Morning digest that intelligently prioritizes tasks and events for the day",
+      "priority": 1,
+      "dependencies": ["F045", "F046", "F047"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Scheduled daily digest runs at 8am - verify delivered via Telegram", "status": "pending"},
+        {"id": "T002", "description": "Verify tasks due today appear at top with urgency indicators", "status": "pending"},
+        {"id": "T003", "description": "Verify today's events shown with times", "status": "pending"},
+        {"id": "T004", "description": "Verify AI-generated 'focus suggestion' for the day", "status": "pending"},
+        {"id": "T005", "description": "No tasks/events - verify encouraging message instead of empty digest", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F081",
+      "category": "automation",
+      "name": "Smart recurring task generation",
+      "description": "Automatically create next occurrence of recurring tasks when current one is completed",
+      "priority": 2,
+      "dependencies": ["F029", "F023"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Mark recurring task 'Pay rent' as done - verify next month's task auto-created", "status": "pending"},
+        {"id": "T002", "description": "Weekly task completed - verify next week's instance created with correct date", "status": "pending"},
+        {"id": "T003", "description": "Skip one occurrence - verify pattern continues (not reset)", "status": "pending"},
+        {"id": "T004", "description": "Delete recurring task - verify future occurrences also cancelled", "status": "pending"},
+        {"id": "T005", "description": "Verify recurring indicator shown on task display", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F082",
+      "category": "analytics",
+      "name": "Domain-based insights",
+      "description": "Provide insights specific to each life domain (health stats, finance trends, work productivity)",
+      "priority": 3,
+      "dependencies": ["F063", "F068", "F073"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Ask 'Health summary' - verify health-related memories and trends shown", "status": "pending"},
+        {"id": "T002", "description": "Ask 'Work this week' - verify work tasks, meetings, and notes summarized", "status": "pending"},
+        {"id": "T003", "description": "Ask 'Finance overview' - verify spending plus finance-tagged memories", "status": "pending"},
+        {"id": "T004", "description": "Verify domain insights appear in weekly digest by section", "status": "pending"},
+        {"id": "T005", "description": "Cross-domain insight: 'You seem busy at work - remember self-care'", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F083",
+      "category": "capture",
+      "name": "Location tagging",
+      "description": "Allow optional location tagging for memories and enable location-based retrieval",
+      "priority": 3,
+      "dependencies": ["F001"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Save 'Great coffee at Blue Bottle @San Francisco' - verify location extracted", "status": "pending"},
+        {"id": "T002", "description": "Ask 'What did I do in San Francisco?' - verify location-filtered results", "status": "pending"},
+        {"id": "T003", "description": "Telegram location share - verify memory tagged with GPS coordinates", "status": "pending"},
+        {"id": "T004", "description": "Verify nearby location suggestions based on past entries", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F084",
+      "category": "personalization",
+      "name": "Custom categories and tags",
+      "description": "Allow users to create custom memory categories beyond the 7 types and custom tag hierarchies",
+      "priority": 3,
+      "dependencies": ["F060"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Create custom category 'Recipe' - verify it appears in classification options", "status": "pending"},
+        {"id": "T002", "description": "Save with custom category - verify stored correctly", "status": "pending"},
+        {"id": "T003", "description": "Create tag hierarchy 'work/meetings/standup' - verify nested tags work", "status": "pending"},
+        {"id": "T004", "description": "Ask 'Show all recipes' - verify custom category retrieval works", "status": "pending"},
+        {"id": "T005", "description": "Delete custom category - verify memories reassigned to default", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F085",
+      "category": "proactive",
+      "name": "Contextual daily briefing",
+      "description": "Morning briefing that considers weather, calendar, and recent context for personalized suggestions",
+      "priority": 3,
+      "dependencies": ["F080"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Verify briefing mentions weather if outdoor task is planned", "status": "pending"},
+        {"id": "T002", "description": "User has meeting with John - verify relevant John notes surfaced", "status": "pending"},
+        {"id": "T003", "description": "User was stressed yesterday - verify wellness tip included", "status": "pending"},
+        {"id": "T004", "description": "Anniversary today - verify special mention in briefing", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F086",
+      "category": "ux",
+      "name": "Achievement system",
+      "description": "Gamification with achievements for using the system consistently and completing goals",
+      "priority": 3,
+      "dependencies": ["F065", "F076"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Complete 10 tasks - verify 'Task Master' achievement unlocked", "status": "pending"},
+        {"id": "T002", "description": "7-day habit streak - verify 'Consistent' achievement unlocked", "status": "pending"},
+        {"id": "T003", "description": "Ask 'Show my achievements' - verify achievements list with progress", "status": "pending"},
+        {"id": "T004", "description": "Reach goal - verify celebration message with confetti emoji", "status": "pending"},
+        {"id": "T005", "description": "First memory of the year - verify special 'New Year' achievement", "status": "pending"}
+      ],
+      "files_modified": []
+    },
+    {
+      "id": "F087",
+      "category": "automation",
+      "name": "Smart shopping list from inventory",
+      "description": "Auto-generate shopping list based on low-stock items and consumption patterns",
+      "priority": 2,
+      "dependencies": ["F057", "F056"],
+      "status": "pending",
+      "test_cases": [
+        {"id": "T001", "description": "Multiple low-stock items flagged - verify shopping list auto-generated", "status": "pending"},
+        {"id": "T002", "description": "Ask 'What do I need to buy?' - verify aggregated shopping list shown", "status": "pending"},
+        {"id": "T003", "description": "Complete shopping - verify items crossed off and inventory updated", "status": "pending"},
+        {"id": "T004", "description": "Detect pattern 'always buy X with Y' - verify suggestion to add Y when X on list", "status": "pending"},
+        {"id": "T005", "description": "Verify shopping list organized by store/location if known", "status": "pending"}
       ],
       "files_modified": []
     }

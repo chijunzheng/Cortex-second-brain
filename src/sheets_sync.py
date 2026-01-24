@@ -159,14 +159,14 @@ def _add_headers_if_needed():
         ).execute()
 
         if not result.get('values'):
-            # Add Master_Index headers with enhanced columns
+            # Add Master_Index headers with enhanced columns including Link for media
             service.spreadsheets().values().update(
                 spreadsheetId=_SPREADSHEET_ID,
-                range=f"{MASTER_INDEX_SHEET}!A1:K1",
+                range=f"{MASTER_INDEX_SHEET}!A1:L1",
                 valueInputOption='RAW',
                 body={'values': [[
                     'ID', 'Date', 'Type', 'Domain', 'Summary', 'Text',
-                    'Status', 'Priority', 'Entities', 'Tags', 'Expires'
+                    'Status', 'Priority', 'Entities', 'Tags', 'Expires', 'Link'
                 ]]}
             ).execute()
 
@@ -350,6 +350,11 @@ def append_to_master_index(memory, allow_retry: bool = True) -> bool:
                 parts.append(f"{key}: {value}")
         entities_str = "; ".join(parts)
 
+    # Get gcs_uri link (for media files)
+    link_value = ""
+    if hasattr(memory, 'gcs_uri') and memory.gcs_uri:
+        link_value = memory.gcs_uri
+
     row_data = {
         "ID": memory.id,
         "Date": memory.created_at,
@@ -362,6 +367,7 @@ def append_to_master_index(memory, allow_retry: bool = True) -> bool:
         "Entities": entities_str,
         "Tags": tags_str,
         "Expires": expires_value,
+        "Link": link_value,
     }
 
     # Production: Use real Google Sheets API
@@ -382,11 +388,12 @@ def append_to_master_index(memory, allow_retry: bool = True) -> bool:
                 row_data["Entities"],
                 row_data["Tags"],
                 row_data["Expires"],
+                row_data["Link"],
             ]
 
             print(f"[Sheets] Inserting row for {row_data['ID']}: {row_data['Summary'] or row_data['Text'][:50]}...")
 
-            success = _insert_row_at_top(MASTER_INDEX_SHEET, values, 11)  # 11 columns A-K
+            success = _insert_row_at_top(MASTER_INDEX_SHEET, values, 12)  # 12 columns A-L
 
             if success:
                 print(f"[Sheets] Successfully inserted {row_data['ID']} at top")
@@ -665,6 +672,87 @@ def clear_receipts_store() -> None:
     """Clear the in-memory receipts store (for testing)."""
     global _receipts_store
     _receipts_store = []
+
+
+def get_receipts_data(start_date: str | None = None, end_date: str | None = None) -> list[dict]:
+    """
+    Fetch receipt data from the Receipts sheet with optional date filtering.
+
+    Args:
+        start_date: Optional start date filter (YYYY-MM-DD format, inclusive)
+        end_date: Optional end date filter (YYYY-MM-DD format, inclusive)
+
+    Returns:
+        List of receipt dictionaries with keys: Date, Store, Total, Category
+    """
+    receipts = []
+
+    if _USE_REAL_SHEETS and _SPREADSHEET_ID:
+        try:
+            service = _get_sheets_service()
+            if not service:
+                print("[Sheets] Could not get sheets service")
+                return []
+
+            # Fetch all receipt data (skip header row)
+            result = service.spreadsheets().values().get(
+                spreadsheetId=_SPREADSHEET_ID,
+                range=f"{RECEIPTS_SHEET}!A2:D"
+            ).execute()
+
+            rows = result.get('values', [])
+            print(f"[Sheets] Fetched {len(rows)} receipts from Sheets")
+
+            for row in rows:
+                # Handle rows with missing columns
+                if len(row) < 4:
+                    row.extend([''] * (4 - len(row)))
+
+                receipt = {
+                    "Date": row[0] if row[0] else "",
+                    "Store": row[1] if row[1] else "",
+                    "Total": row[2] if row[2] else "",
+                    "Category": row[3] if row[3] else "Other",
+                }
+                receipts.append(receipt)
+
+        except Exception as e:
+            print(f"[Sheets] Error fetching receipts: {e}")
+            return []
+    else:
+        # Development: use in-memory store
+        receipts = list(_receipts_store)
+
+    # Apply date filtering if specified
+    if start_date or end_date:
+        filtered = []
+        for receipt in receipts:
+            receipt_date = receipt.get("Date", "")
+            if not receipt_date:
+                continue
+
+            # Parse receipt date (handle various formats)
+            try:
+                # Try YYYY-MM-DD format first
+                if len(receipt_date) >= 10:
+                    receipt_date_normalized = receipt_date[:10]
+                else:
+                    receipt_date_normalized = receipt_date
+
+                # Check date range
+                if start_date and receipt_date_normalized < start_date:
+                    continue
+                if end_date and receipt_date_normalized > end_date:
+                    continue
+
+                filtered.append(receipt)
+            except (ValueError, IndexError):
+                # If date parsing fails, skip this receipt for filtering
+                continue
+
+        receipts = filtered
+
+    return receipts
 
 
 def get_sheet_client():

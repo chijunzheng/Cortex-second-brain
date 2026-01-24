@@ -79,10 +79,10 @@ def telegram_webhook():
     Telegram webhook endpoint.
 
     Processes messages through the Cortex AI agent.
-    Handles both text messages and photo messages (for receipt scanning).
+    Handles text messages, photo messages, and document uploads (PDFs).
     """
-    from .cortex_agent import process_message, process_photo
-    from .telegram_bot import send_message, download_photo
+    from .cortex_agent import process_message, process_photo, process_pdf
+    from .telegram_bot import send_message, download_photo, download_document, is_pdf_document, is_image_document
     from .sheets_sync import log_action
     import base64
 
@@ -97,6 +97,96 @@ def telegram_webhook():
 
     if not chat_id:
         return jsonify({"ok": True}), 200
+
+    # Check if this is a document message (PDF, etc.)
+    document = message.get("document")
+    if document:
+        caption = message.get("caption", "")
+        print(f"[Cortex] Received document from {chat_id}: {document.get('file_name', 'unknown')}")
+
+        # Handle PDF documents
+        if is_pdf_document(document):
+            send_message(chat_id, "Processing your PDF document...")
+
+            try:
+                # Download the PDF
+                pdf_bytes, filename, mime_type = download_document(document)
+                if not pdf_bytes:
+                    send_message(chat_id, "Sorry, I couldn't download the PDF. Please try again.")
+                    return jsonify({"ok": True}), 200
+
+                # Process the PDF
+                result = process_pdf(pdf_bytes, filename=filename, user_id=str(chat_id))
+
+                latency_ms = int((time.time() - start_time) * 1000)
+
+                if "error" in result:
+                    send_message(chat_id, f"Could not process PDF: {result['error']}")
+                    log_action(f"PDF: {filename}", f"Error: {result['error'][:50]}", 0.0, latency_ms)
+                else:
+                    doc_type = result.get("document_type", "document")
+
+                    if result.get("type") == "receipt_pdf":
+                        response = (
+                            f"PDF Receipt processed!\n\n"
+                            f"Store: {result.get('store', 'Unknown')}\n"
+                            f"Date: {result.get('date', 'Unknown')}\n"
+                            f"Total: {result.get('total', '$0.00')}"
+                        )
+                    else:
+                        key_info = result.get("key_info", {})
+                        people = ", ".join(key_info.get("people", []))[:50] if key_info.get("people") else ""
+                        dates = ", ".join(key_info.get("dates", []))[:30] if key_info.get("dates") else ""
+
+                        response = (
+                            f"PDF Document saved!\n\n"
+                            f"Title: {result.get('title', filename)}\n"
+                            f"Type: {doc_type.title()}\n"
+                            f"Summary: {result.get('summary', '')[:200]}"
+                        )
+                        if people:
+                            response += f"\nPeople: {people}"
+                        if dates:
+                            response += f"\nDates: {dates}"
+
+                    send_message(chat_id, response)
+                    log_action(f"PDF: {filename}", f"Saved: {result.get('title', '')[:50]}", 1.0, latency_ms)
+
+                print(f"[Cortex] PDF processed in {latency_ms}ms")
+
+            except Exception as e:
+                print(f"[Cortex] PDF error: {e}")
+                import traceback
+                traceback.print_exc()
+                send_message(chat_id, f"Sorry, I encountered an error processing the PDF: {str(e)[:100]}")
+                latency_ms = int((time.time() - start_time) * 1000)
+                log_action(f"PDF", f"Error: {str(e)[:50]}", 0.0, latency_ms)
+
+            return jsonify({"ok": True}), 200
+
+        # Handle image documents (images sent as files)
+        elif is_image_document(document):
+            send_message(chat_id, "Processing your image...")
+            try:
+                img_bytes, filename, mime_type = download_document(document)
+                if img_bytes:
+                    image_base64 = base64.b64encode(img_bytes).decode('utf-8')
+                    result = process_photo(image_base64, caption=caption, user_id=str(chat_id))
+                    # Use same response handling as photo messages
+                    latency_ms = int((time.time() - start_time) * 1000)
+                    if "error" in result:
+                        send_message(chat_id, f"Could not process image: {result['error']}")
+                    else:
+                        send_message(chat_id, f"{result.get('message', 'Image saved!')}\n\n{result.get('description', '')[:200]}")
+                    log_action(f"Image: {filename}", f"Saved", 1.0, latency_ms)
+            except Exception as e:
+                send_message(chat_id, f"Sorry, I couldn't process the image: {str(e)[:100]}")
+            return jsonify({"ok": True}), 200
+
+        else:
+            # Unsupported document type
+            send_message(chat_id, f"Sorry, I can only process PDF documents and images. File type: {document.get('mime_type', 'unknown')}")
+            return jsonify({"ok": True}), 200
 
     # Check if this is a photo message
     photo = message.get("photo")
@@ -113,9 +203,9 @@ def telegram_webhook():
                 send_message(chat_id, "Sorry, I couldn't download the image. Please try again.")
                 return jsonify({"ok": True}), 200
 
-            # Convert to base64 and process with unified handler
+            # Convert to base64 and process with unified handler (includes Cloud Storage upload)
             image_base64 = base64.b64encode(photo_bytes).decode('utf-8')
-            result = process_photo(image_base64, caption=caption)
+            result = process_photo(image_base64, caption=caption, user_id=str(chat_id))
 
             latency_ms = int((time.time() - start_time) * 1000)
 
@@ -232,61 +322,585 @@ DIGEST_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "5240954069")
 @app.route("/digest/daily", methods=["POST", "GET"])
 def daily_digest():
     """
-    Send daily digest of pending tasks and upcoming events.
+    Send smart daily digest with prioritized tasks and AI focus suggestion.
+
+    Features (F080):
+    - Smart task priority ordering (overdue, due today, due tomorrow, others)
+    - Events grouped by time of day (morning/afternoon/evening)
+    - AI-generated focus suggestion based on today's agenda
+    - Encouraging empty state messages
+
     Triggered by Cloud Scheduler at 8am daily.
     """
     from .cortex_agent import list_tasks, list_events
     from .telegram_bot import send_message
     from datetime import datetime, timezone, timedelta
 
-    print("[Digest] Generating daily digest...")
+    print("[Digest] Generating smart daily digest...")
 
-    # Get pending tasks
-    tasks_result = list_tasks(status="pending", limit=20)
-    tasks = tasks_result.get("results", [])
+    # EST timezone
+    est = timezone(timedelta(hours=-5))
+    now = datetime.now(est)
+    today_str = now.strftime("%Y-%m-%d")
+    tomorrow_str = (now + timedelta(days=1)).strftime("%Y-%m-%d")
+    today_display = now.strftime("%A, %B %d")
+
+    # Get pending tasks (increased limit for better categorization)
+    tasks_result = list_tasks(status="pending", limit=50)
+    all_tasks = tasks_result.get("results", tasks_result.get("items", []))
 
     # Get upcoming events
-    events_result = list_events(limit=10)
-    events = events_result.get("results", [])
+    events_result = list_events(limit=15)
+    all_events = events_result.get("results", events_result.get("items", []))
+
+    # Categorize tasks by due date
+    overdue_tasks = []
+    due_today_tasks = []
+    due_tomorrow_tasks = []
+    other_tasks = []
+
+    for task in all_tasks:
+        due_date = _extract_due_date(task, now)
+        if due_date:
+            if due_date < today_str:
+                overdue_tasks.append(task)
+            elif due_date == today_str:
+                due_today_tasks.append(task)
+            elif due_date == tomorrow_str:
+                due_tomorrow_tasks.append(task)
+            else:
+                other_tasks.append(task)
+        else:
+            other_tasks.append(task)
+
+    # Sort other tasks by priority (High > Medium > Low)
+    other_tasks = _sort_tasks_by_priority(other_tasks)
+
+    # Categorize events by time of day
+    morning_events = []
+    afternoon_events = []
+    evening_events = []
+    all_day_events = []
+
+    for event in all_events:
+        event_time = _extract_event_time(event)
+        event_date = _extract_due_date(event, now)
+
+        # Only include today's events in the time-grouped section
+        if event_date and event_date == today_str:
+            if event_time:
+                hour = event_time.get("hour", 12)
+                if hour < 12:
+                    morning_events.append((event, event_time))
+                elif hour < 17:
+                    afternoon_events.append((event, event_time))
+                else:
+                    evening_events.append((event, event_time))
+            else:
+                all_day_events.append(event)
 
     # Build digest message
-    est = timezone(timedelta(hours=-5))
-    today = datetime.now(est).strftime("%A, %B %d")
+    lines = [f"☀️ Good morning! Here's your day ({today_display})", ""]
 
-    lines = [f"☀️ Good morning! Here's your digest for {today}:", ""]
+    # Check for completely empty state
+    has_tasks = overdue_tasks or due_today_tasks or due_tomorrow_tasks or other_tasks
+    has_events = morning_events or afternoon_events or evening_events or all_day_events
 
-    # Tasks section
-    if tasks:
-        lines.append(f"📋 *Pending Tasks ({len(tasks)}):*")
-        for i, task in enumerate(tasks[:10], 1):
-            text = task.get("text", task.get("summary", ""))[:60]
-            due = task.get("due_date", "")
-            due_str = f" (due: {due})" if due else ""
-            lines.append(f"  {i}. {text}{due_str}")
-        if len(tasks) > 10:
-            lines.append(f"  ... and {len(tasks) - 10} more")
+    if not has_tasks and not has_events:
+        # Empty state - encouraging message
+        lines.append("✨ Your day is clear!")
         lines.append("")
+        lines.append("Great time to:")
+        lines.append("  - Start that project you've been thinking about")
+        lines.append("  - Learn something new")
+        lines.append("  - Reach out to someone you haven't talked to in a while")
+        lines.append("")
+        lines.append("Enjoy your open day!")
     else:
-        lines.append("✅ No pending tasks - you're all caught up!")
-        lines.append("")
+        # Overdue tasks (highest priority)
+        if overdue_tasks:
+            lines.append("❗ OVERDUE")
+            for task in overdue_tasks[:5]:
+                text = task.get("text", task.get("summary", ""))[:55]
+                due = _extract_due_date(task, now) or ""
+                lines.append(f"  - {text} (was due: {due})")
+            if len(overdue_tasks) > 5:
+                lines.append(f"  ... and {len(overdue_tasks) - 5} more overdue")
+            lines.append("")
 
-    # Events section
-    if events:
-        lines.append(f"📅 *Upcoming Events ({len(events)}):*")
-        for event in events[:5]:
-            text = event.get("text", event.get("summary", ""))[:60]
-            date = event.get("due_date", event.get("date", ""))
-            lines.append(f"  • {text} ({date})")
-        lines.append("")
+        # Due today
+        if due_today_tasks:
+            lines.append("🚨 DUE TODAY")
+            for task in due_today_tasks[:5]:
+                text = task.get("text", task.get("summary", ""))[:60]
+                lines.append(f"  - {text}")
+            if len(due_today_tasks) > 5:
+                lines.append(f"  ... and {len(due_today_tasks) - 5} more due today")
+            lines.append("")
 
-    lines.append("Have a productive day! 💪")
+        # Due tomorrow
+        if due_tomorrow_tasks:
+            lines.append("⏰ DUE TOMORROW")
+            for task in due_tomorrow_tasks[:3]:
+                text = task.get("text", task.get("summary", ""))[:60]
+                lines.append(f"  - {text}")
+            if len(due_tomorrow_tasks) > 3:
+                lines.append(f"  ... and {len(due_tomorrow_tasks) - 3} more")
+            lines.append("")
+
+        # Other pending tasks
+        if other_tasks:
+            lines.append(f"📋 OTHER TASKS ({len(other_tasks)} pending)")
+            for task in other_tasks[:5]:
+                text = task.get("text", task.get("summary", ""))[:55]
+                priority = _get_task_priority(task)
+                priority_str = f"[{priority}] " if priority != "Medium" else ""
+                lines.append(f"  - {priority_str}{text}")
+            if len(other_tasks) > 5:
+                lines.append(f"  ... and {len(other_tasks) - 5} more")
+            lines.append("")
+
+        # Today's events by time of day
+        if has_events:
+            lines.append("📅 TODAY'S EVENTS")
+
+            if morning_events:
+                lines.append("🌅 Morning:")
+                for event, time_info in sorted(morning_events, key=lambda x: x[1].get("hour", 0) * 60 + x[1].get("minute", 0)):
+                    text = event.get("text", event.get("summary", ""))[:50]
+                    time_str = _format_time(time_info)
+                    lines.append(f"  - {time_str} - {text}")
+
+            if afternoon_events:
+                lines.append("🌤️ Afternoon:")
+                for event, time_info in sorted(afternoon_events, key=lambda x: x[1].get("hour", 12) * 60 + x[1].get("minute", 0)):
+                    text = event.get("text", event.get("summary", ""))[:50]
+                    time_str = _format_time(time_info)
+                    lines.append(f"  - {time_str} - {text}")
+
+            if evening_events:
+                lines.append("🌙 Evening:")
+                for event, time_info in sorted(evening_events, key=lambda x: x[1].get("hour", 17) * 60 + x[1].get("minute", 0)):
+                    text = event.get("text", event.get("summary", ""))[:50]
+                    time_str = _format_time(time_info)
+                    lines.append(f"  - {time_str} - {text}")
+
+            if all_day_events:
+                lines.append("📌 All day:")
+                for event in all_day_events[:3]:
+                    text = event.get("text", event.get("summary", ""))[:55]
+                    lines.append(f"  - {text}")
+
+            lines.append("")
+
+        # AI Focus Suggestion
+        focus_suggestion = _generate_focus_suggestion(
+            overdue_tasks=overdue_tasks,
+            due_today_tasks=due_today_tasks,
+            morning_events=morning_events,
+            afternoon_events=afternoon_events,
+            evening_events=evening_events,
+            other_tasks=other_tasks
+        )
+        lines.append(f"💡 Focus: {focus_suggestion}")
 
     message = "\n".join(lines)
-    print(f"[Digest] Sending daily digest to {DIGEST_CHAT_ID}")
+    print(f"[Digest] Sending smart daily digest to {DIGEST_CHAT_ID}")
 
     send_message(int(DIGEST_CHAT_ID), message)
 
-    return jsonify({"status": "sent", "tasks": len(tasks), "events": len(events)}), 200
+    return jsonify({
+        "status": "sent",
+        "overdue": len(overdue_tasks),
+        "due_today": len(due_today_tasks),
+        "due_tomorrow": len(due_tomorrow_tasks),
+        "other_tasks": len(other_tasks),
+        "events": len(morning_events) + len(afternoon_events) + len(evening_events) + len(all_day_events)
+    }), 200
+
+
+# =============================================================================
+# Daily Digest Helper Functions (F080)
+# =============================================================================
+
+def _extract_due_date(item: dict, now) -> str:
+    """
+    Extract and normalize due date from a task or event.
+
+    Handles various date formats and relative dates stored in entities.
+
+    Args:
+        item: Task or event dictionary
+        now: Current datetime for relative date resolution
+
+    Returns:
+        Date string in YYYY-MM-DD format, or empty string if not found
+    """
+    from datetime import timedelta
+    import re
+
+    # Check direct due_date field
+    due_date = item.get("due_date", "")
+    if due_date and re.match(r"\d{4}-\d{2}-\d{2}", due_date):
+        return due_date[:10]  # Return just the date part
+
+    # Check entities for normalized dates
+    entities = item.get("entities", {})
+    if isinstance(entities, dict):
+        dates = entities.get("dates", [])
+        if dates and isinstance(dates, list):
+            for date_entry in dates:
+                if isinstance(date_entry, dict):
+                    normalized = date_entry.get("normalized", "")
+                    if normalized and re.match(r"\d{4}-\d{2}-\d{2}", normalized):
+                        return normalized[:10]
+                    # Try to parse raw date
+                    raw = date_entry.get("raw", "").lower()
+                    if "today" in raw:
+                        return now.strftime("%Y-%m-%d")
+                    elif "tomorrow" in raw:
+                        return (now + timedelta(days=1)).strftime("%Y-%m-%d")
+
+        # Check for due_date in entities (legacy format)
+        entity_due = entities.get("due_date", "")
+        if entity_due:
+            if entity_due.lower() == "today":
+                return now.strftime("%Y-%m-%d")
+            elif entity_due.lower() == "tomorrow":
+                return (now + timedelta(days=1)).strftime("%Y-%m-%d")
+            elif re.match(r"\d{4}-\d{2}-\d{2}", entity_due):
+                return entity_due[:10]
+
+    # Check created_at for events (if no due date, use creation date as fallback)
+    # This helps sort events that don't have explicit due dates
+    created_at = item.get("created_at", "")
+    if item.get("type") == "Event" or item.get("memory_type") == "Event":
+        if created_at and re.match(r"\d{4}-\d{2}-\d{2}", created_at):
+            return created_at[:10]
+
+    return ""
+
+
+def _extract_event_time(event: dict) -> dict:
+    """
+    Extract time information from an event.
+
+    Args:
+        event: Event dictionary
+
+    Returns:
+        Dict with 'hour' and 'minute' keys, or None if no time found
+    """
+    import re
+
+    text = event.get("text", "") + " " + event.get("summary", "")
+
+    # Look for time patterns: "3pm", "3:30pm", "15:00", "at 3"
+    time_patterns = [
+        r'(\d{1,2}):(\d{2})\s*(am|pm)',  # 3:30pm
+        r'(\d{1,2})\s*(am|pm)',           # 3pm
+        r'(\d{1,2}):(\d{2})',              # 15:00 (24-hour)
+        r'at\s+(\d{1,2})\b',              # at 3
+    ]
+
+    for pattern in time_patterns:
+        match = re.search(pattern, text.lower())
+        if match:
+            groups = match.groups()
+            hour = int(groups[0])
+            minute = 0
+
+            if len(groups) >= 2 and groups[1] and groups[1].isdigit():
+                minute = int(groups[1])
+                am_pm = groups[2] if len(groups) > 2 else None
+            elif len(groups) >= 2 and groups[1] in ('am', 'pm'):
+                am_pm = groups[1]
+            else:
+                am_pm = None
+
+            # Convert to 24-hour format
+            if am_pm == 'pm' and hour < 12:
+                hour += 12
+            elif am_pm == 'am' and hour == 12:
+                hour = 0
+
+            return {"hour": hour, "minute": minute}
+
+    # Check entities for time info
+    entities = event.get("entities", {})
+    if isinstance(entities, dict):
+        dates = entities.get("dates", [])
+        for date_entry in dates:
+            if isinstance(date_entry, dict):
+                normalized = date_entry.get("normalized", "")
+                # Look for time in ISO format: 2024-01-23T14:30:00
+                if "T" in normalized:
+                    time_part = normalized.split("T")[1]
+                    time_match = re.match(r"(\d{2}):(\d{2})", time_part)
+                    if time_match:
+                        return {
+                            "hour": int(time_match.group(1)),
+                            "minute": int(time_match.group(2))
+                        }
+
+    return None
+
+
+def _format_time(time_info: dict) -> str:
+    """
+    Format time info dict to human-readable string.
+
+    Args:
+        time_info: Dict with 'hour' and 'minute' keys
+
+    Returns:
+        Formatted time string like "9:00 AM" or "2:30 PM"
+    """
+    hour = time_info.get("hour", 12)
+    minute = time_info.get("minute", 0)
+
+    am_pm = "AM" if hour < 12 else "PM"
+    display_hour = hour if hour <= 12 else hour - 12
+    if display_hour == 0:
+        display_hour = 12
+
+    if minute > 0:
+        return f"{display_hour}:{minute:02d} {am_pm}"
+    else:
+        return f"{display_hour}:00 {am_pm}"
+
+
+def _get_task_priority(task: dict) -> str:
+    """
+    Get the priority level of a task.
+
+    Args:
+        task: Task dictionary
+
+    Returns:
+        Priority string: "Urgent", "High", "Medium", or "Low"
+    """
+    # Check metadata for priority
+    metadata = task.get("metadata", {})
+    if isinstance(metadata, dict):
+        priority = metadata.get("priority", "")
+        if priority in ("Urgent", "High", "Medium", "Low"):
+            return priority
+
+    # Check entities for priority
+    entities = task.get("entities", {})
+    if isinstance(entities, dict):
+        priority = entities.get("priority", "")
+        if priority in ("Urgent", "High", "Medium", "Low"):
+            return priority
+
+    # Infer from text
+    text = task.get("text", "").lower()
+    if any(word in text for word in ["urgent", "asap", "emergency", "critical"]):
+        return "Urgent"
+    elif any(word in text for word in ["important", "priority", "deadline"]):
+        return "High"
+    elif any(word in text for word in ["whenever", "no rush", "eventually"]):
+        return "Low"
+
+    return "Medium"
+
+
+def _sort_tasks_by_priority(tasks: list) -> list:
+    """
+    Sort tasks by priority (Urgent > High > Medium > Low).
+
+    Args:
+        tasks: List of task dictionaries
+
+    Returns:
+        Sorted list of tasks
+    """
+    priority_order = {"Urgent": 0, "High": 1, "Medium": 2, "Low": 3}
+
+    def get_priority_rank(task):
+        priority = _get_task_priority(task)
+        return priority_order.get(priority, 2)
+
+    return sorted(tasks, key=get_priority_rank)
+
+
+def _generate_focus_suggestion(
+    overdue_tasks: list,
+    due_today_tasks: list,
+    morning_events: list,
+    afternoon_events: list,
+    evening_events: list,
+    other_tasks: list
+) -> str:
+    """
+    Generate an AI-powered focus suggestion for the day.
+
+    Uses Gemini to analyze the day's tasks and events and provide
+    a brief, actionable focus suggestion.
+
+    Falls back to rule-based suggestions if AI is unavailable.
+
+    Args:
+        overdue_tasks: List of overdue tasks
+        due_today_tasks: List of tasks due today
+        morning_events: List of morning events (tuples of event, time_info)
+        afternoon_events: List of afternoon events
+        evening_events: List of evening events
+        other_tasks: List of other pending tasks
+
+    Returns:
+        Focus suggestion string
+    """
+    # Build context for AI
+    total_events = len(morning_events) + len(afternoon_events) + len(evening_events)
+
+    # Try AI-powered suggestion
+    try:
+        suggestion = _generate_ai_focus_suggestion(
+            overdue_tasks=overdue_tasks,
+            due_today_tasks=due_today_tasks,
+            morning_events=morning_events,
+            afternoon_events=afternoon_events,
+            evening_events=evening_events,
+            other_tasks=other_tasks
+        )
+        if suggestion:
+            return suggestion
+    except Exception as e:
+        print(f"[Digest] AI focus suggestion failed: {e}")
+
+    # Fallback to rule-based suggestions
+    if overdue_tasks:
+        overdue_text = overdue_tasks[0].get("text", "overdue item")[:40]
+        return f"Clear that overdue backlog first - start with '{overdue_text}'."
+
+    if total_events >= 3:
+        if due_today_tasks:
+            task_text = due_today_tasks[0].get("text", "your task")[:30]
+            return f"Busy day with {total_events} meetings. Tackle '{task_text}' in between."
+        else:
+            return f"You have {total_events} meetings today. Block some focus time if you can."
+
+    if due_today_tasks:
+        if len(due_today_tasks) == 1:
+            task_text = due_today_tasks[0].get("text", "your task")[:40]
+            return f"One thing due today: '{task_text}'. Get it done early!"
+        else:
+            return f"You have {len(due_today_tasks)} things due today. Start with the most important one."
+
+    if morning_events and not afternoon_events:
+        return "Morning is busy, afternoon is clear. Perfect for deep work later."
+
+    if afternoon_events and not morning_events:
+        return "Morning is free! Great time for focused work before your afternoon commitments."
+
+    if other_tasks:
+        priority_task = other_tasks[0]
+        task_text = priority_task.get("text", "your top task")[:40]
+        priority = _get_task_priority(priority_task)
+        if priority in ("Urgent", "High"):
+            return f"No deadlines today, but '{task_text}' is high priority. Good day to tackle it."
+        else:
+            return "No deadlines today. Pick one task and give it your full focus."
+
+    return "Your day looks flexible. What's the one thing that would make today great?"
+
+
+def _generate_ai_focus_suggestion(
+    overdue_tasks: list,
+    due_today_tasks: list,
+    morning_events: list,
+    afternoon_events: list,
+    evening_events: list,
+    other_tasks: list
+) -> str:
+    """
+    Generate focus suggestion using Gemini AI.
+
+    Args:
+        (same as _generate_focus_suggestion)
+
+    Returns:
+        AI-generated focus suggestion, or None if unavailable
+    """
+    # Check if we're in production mode
+    use_production = os.environ.get("ENVIRONMENT", "development").lower() == "production"
+    if not use_production:
+        return None
+
+    try:
+        from google import genai
+
+        # Build a concise context for the AI
+        context_parts = []
+
+        if overdue_tasks:
+            overdue_summary = [t.get("text", "")[:50] for t in overdue_tasks[:3]]
+            context_parts.append(f"OVERDUE ({len(overdue_tasks)}): {'; '.join(overdue_summary)}")
+
+        if due_today_tasks:
+            today_summary = [t.get("text", "")[:50] for t in due_today_tasks[:3]]
+            context_parts.append(f"DUE TODAY ({len(due_today_tasks)}): {'; '.join(today_summary)}")
+
+        if morning_events:
+            morning_summary = [f"{_format_time(t[1])} {t[0].get('text', '')[:30]}" for t in morning_events[:3]]
+            context_parts.append(f"MORNING EVENTS: {'; '.join(morning_summary)}")
+
+        if afternoon_events:
+            afternoon_summary = [f"{_format_time(t[1])} {t[0].get('text', '')[:30]}" for t in afternoon_events[:3]]
+            context_parts.append(f"AFTERNOON EVENTS: {'; '.join(afternoon_summary)}")
+
+        if evening_events:
+            evening_summary = [f"{_format_time(t[1])} {t[0].get('text', '')[:30]}" for t in evening_events[:3]]
+            context_parts.append(f"EVENING EVENTS: {'; '.join(evening_summary)}")
+
+        if other_tasks:
+            other_summary = [f"[{_get_task_priority(t)}] {t.get('text', '')[:40]}" for t in other_tasks[:5]]
+            context_parts.append(f"OTHER TASKS ({len(other_tasks)}): {'; '.join(other_summary)}")
+
+        context = "\n".join(context_parts) if context_parts else "No tasks or events today."
+
+        prompt = f"""Based on this person's day, provide a brief, actionable focus suggestion (1-2 sentences max, under 120 characters preferred).
+
+TODAY'S AGENDA:
+{context}
+
+Guidelines:
+- Be specific and reference actual items when helpful
+- Consider time blocking around meetings
+- Prioritize overdue items
+- Be encouraging but practical
+- Don't use emojis
+- Keep it conversational
+
+Focus suggestion:"""
+
+        client = genai.Client()
+        response = client.models.generate_content(
+            model="gemini-2.0-flash",
+            contents=prompt
+        )
+
+        suggestion = response.text.strip()
+
+        # Clean up the response
+        suggestion = suggestion.replace("Focus suggestion:", "").strip()
+        suggestion = suggestion.strip('"\'')
+
+        # Ensure reasonable length
+        if len(suggestion) > 150:
+            # Truncate at last sentence boundary
+            sentences = suggestion.split(". ")
+            suggestion = sentences[0]
+            if not suggestion.endswith("."):
+                suggestion += "."
+
+        return suggestion if suggestion else None
+
+    except Exception as e:
+        print(f"[Digest] Gemini focus suggestion error: {e}")
+        return None
 
 
 @app.route("/digest/weekly", methods=["POST", "GET"])
@@ -369,6 +983,39 @@ def weekly_digest():
         "completed": len(done_tasks),
         "pending": len(pending_tasks)
     }), 200
+
+
+# =============================================================================
+# Smart Task Reminders (F064)
+# =============================================================================
+
+@app.route("/reminders/check", methods=["POST", "GET"])
+def check_reminders():
+    """
+    Check for tasks needing reminders and send notifications.
+
+    Triggered by Cloud Scheduler (suggested: 8am and 6pm daily).
+
+    Sends reminders for:
+    - Tasks due today
+    - Tasks due tomorrow
+    - Tasks pending > 7 days without a due date
+
+    Returns:
+        JSON with status and counts of reminders sent
+    """
+    from .cortex_agent import _send_task_reminders
+
+    print("[Reminders] Check endpoint called")
+
+    # Use the configured chat ID for reminders
+    chat_id = int(DIGEST_CHAT_ID)
+
+    result = _send_task_reminders(chat_id)
+
+    print(f"[Reminders] Result: {result}")
+
+    return jsonify(result), 200
 
 
 if __name__ == "__main__":
