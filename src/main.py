@@ -5,6 +5,11 @@ Flask application serving as the webhook endpoint for Cortex Second Brain.
 Now powered by Google's Agent Development Kit (ADK) with Gemini 2.5 Flash.
 """
 
+# Enable faulthandler FIRST to get stack traces on SIGSEGV crashes
+import faulthandler
+import sys
+faulthandler.enable(file=sys.stderr, all_threads=True)
+
 import os
 import time
 

@@ -1005,6 +1005,123 @@ def append_transaction(
     return True
 
 
+def append_transactions_batch(transactions: list[dict]) -> tuple[int, int]:
+    """
+    Batch insert multiple transactions to Sheets with minimal API calls.
+
+    This is MUCH more efficient than calling append_transaction() in a loop:
+    - Single call: 2 API requests total (insert rows + update values)
+    - Per-item calls: 2N API requests (N = number of transactions)
+
+    Args:
+        transactions: List of transaction dicts with keys:
+            date, description, amount, category, source, account,
+            tags, receipt_link, matched, notes
+
+    Returns:
+        Tuple of (successful_count, failed_count)
+    """
+    if not transactions:
+        return (0, 0)
+
+    print(f"[Sheets] Batch inserting {len(transactions)} transactions...")
+
+    # Prepare values for all transactions
+    all_values = []
+    for tx in transactions:
+        amount = tx.get("amount", 0)
+        amount_str = amount if isinstance(amount, str) else f"{amount:.2f}"
+        values = [
+            tx.get("date", ""),
+            tx.get("description", ""),
+            amount_str,
+            tx.get("category", "Other"),
+            tx.get("source", "Manual"),
+            tx.get("account", ""),
+            tx.get("tags", ""),
+            tx.get("receipt_link", ""),
+            "TRUE" if tx.get("matched") else "FALSE",
+            tx.get("notes", ""),
+        ]
+        all_values.append(values)
+
+    if not _USE_REAL_SHEETS or not _SPREADSHEET_ID:
+        # Development: store in memory
+        for i, tx in enumerate(transactions):
+            _transactions_store.append({
+                "Date": all_values[i][0],
+                "Description": all_values[i][1],
+                "Amount": all_values[i][2],
+                "Category": all_values[i][3],
+                "Source": all_values[i][4],
+                "Account": all_values[i][5],
+                "Tags": all_values[i][6],
+                "Receipt_Link": all_values[i][7],
+                "Matched": all_values[i][8],
+                "Notes": all_values[i][9],
+            })
+        print(f"[Sheets-Dev] Batch stored {len(transactions)} transactions in memory")
+        return (len(transactions), 0)
+
+    # Production: Batch insert to Sheets
+    try:
+        _ensure_spreadsheet_setup()
+        service = _get_sheets_service()
+        if not service:
+            print("[Sheets] No service available for batch insert")
+            return (0, len(transactions))
+
+        # Get the sheet ID
+        sheet_id = _get_sheet_id(service, TRANSACTIONS_SHEET)
+        if sheet_id is None:
+            print(f"[Sheets] Could not find sheet: {TRANSACTIONS_SHEET}")
+            return (0, len(transactions))
+
+        num_rows = len(all_values)
+
+        # Step 1: Insert N blank rows at row 2 (after header) - SINGLE API call
+        print(f"[Sheets] Inserting {num_rows} blank rows...")
+        service.spreadsheets().batchUpdate(
+            spreadsheetId=_SPREADSHEET_ID,
+            body={
+                'requests': [{
+                    'insertDimension': {
+                        'range': {
+                            'sheetId': sheet_id,
+                            'dimension': 'ROWS',
+                            'startIndex': 1,  # Row 2 (0-indexed)
+                            'endIndex': 1 + num_rows
+                        },
+                        'inheritFromBefore': False
+                    }
+                }]
+            }
+        ).execute()
+
+        # Step 2: Update all rows at once - SINGLE API call
+        # Rows are inserted in reverse order (newest first at top)
+        # So we reverse the values to maintain chronological order in the list
+        end_col = 'J'  # 10 columns (A-J)
+        end_row = 1 + num_rows  # Row 2 to Row N+1
+
+        print(f"[Sheets] Writing {num_rows} rows of data...")
+        service.spreadsheets().values().update(
+            spreadsheetId=_SPREADSHEET_ID,
+            range=f"{TRANSACTIONS_SHEET}!A2:{end_col}{end_row}",
+            valueInputOption='RAW',
+            body={'values': all_values}
+        ).execute()
+
+        print(f"[Sheets] Batch insert complete: {num_rows} transactions saved")
+        return (num_rows, 0)
+
+    except Exception as e:
+        print(f"[Sheets] Batch insert error: {e}")
+        import traceback
+        traceback.print_exc()
+        return (0, len(transactions))
+
+
 def get_transactions(
     start_date: str | None = None,
     end_date: str | None = None,

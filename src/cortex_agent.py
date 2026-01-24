@@ -1554,7 +1554,7 @@ def process_credit_card_statement(
     from google import genai
     from google.genai import types
     from .cloud_storage import upload_file
-    from .sheets_sync import append_transaction, get_transactions
+    from .sheets_sync import append_transactions_batch, get_transactions
 
     print(f"[CC Statement] Processing {account_name} statement ({len(pdf_bytes)} bytes)")
 
@@ -1643,7 +1643,9 @@ IMPORTANT RULES:
         duplicates_found = 0
         receipts_matched = 0
 
-        # Collect transactions for batch Firestore save
+        # Collect transactions for batch saves (Sheets + Firestore)
+        # This avoids 2N API calls by doing 2 batch calls instead
+        sheets_batch = []
         firestore_batch = []
 
         # Get existing transactions to check for duplicates
@@ -1711,19 +1713,19 @@ IMPORTANT RULES:
                 receipts_matched += 1
                 print(f"[CC Statement] Matched to receipt: {matching_receipt.get('description')}")
 
-            # Save to Transactions sheet
-            append_transaction(
-                date=tx_date,
-                description=tx_desc,
-                amount=tx_amount,
-                category=tx_category,
-                source="CC",
-                account=account_name,
-                tags="",
-                receipt_link=receipt_link,
-                matched=matched,
-                notes=f"From {account_name} statement"
-            )
+            # Collect for batch Sheets save (instead of individual API calls)
+            sheets_batch.append({
+                "date": tx_date,
+                "description": tx_desc,
+                "amount": tx_amount,
+                "category": tx_category,
+                "source": "CC",
+                "account": account_name,
+                "tags": "",
+                "receipt_link": receipt_link,
+                "matched": matched,
+                "notes": f"From {account_name} statement"
+            })
 
             # Collect for batch Firestore save
             firestore_batch.append({
@@ -1739,7 +1741,13 @@ IMPORTANT RULES:
             saved_count += 1
             existing_set.add(dup_key)  # Prevent duplicates within same statement
 
-        # Batch save all transactions to Firestore (1 API call for embeddings!)
+        # Batch save to Sheets (2 API calls instead of 2N)
+        if sheets_batch:
+            print(f"[CC Statement] Batch saving {len(sheets_batch)} transactions to Sheets...")
+            success_count, fail_count = append_transactions_batch(sheets_batch)
+            print(f"[CC Statement] Sheets batch result: {success_count} saved, {fail_count} failed")
+
+        # Batch save to Firestore (1 API call for embeddings)
         if firestore_batch:
             print(f"[CC Statement] Batch saving {len(firestore_batch)} transactions to Firestore...")
             save_transactions_to_firestore_batch(firestore_batch)
@@ -1804,7 +1812,7 @@ def process_bank_statement(
     from google import genai
     from google.genai import types
     from .cloud_storage import upload_file
-    from .sheets_sync import append_transaction, get_transactions
+    from .sheets_sync import append_transactions_batch, get_transactions
 
     print(f"[Bank Statement] Processing {account_name} statement ({len(pdf_bytes)} bytes)")
 
@@ -1898,7 +1906,9 @@ IMPORTANT RULES:
         duplicates_found = 0
         receipts_matched = 0
 
-        # Collect transactions for batch Firestore save
+        # Collect transactions for batch saves (Sheets + Firestore)
+        # This avoids 2N API calls by doing 2 batch calls instead
+        sheets_batch = []
         firestore_batch = []
 
         # Get existing transactions to check for duplicates
@@ -1976,19 +1986,19 @@ IMPORTANT RULES:
                 receipts_matched += 1
                 print(f"[Bank Statement] Matched to receipt: {matching_receipt.get('description')}")
 
-            # Save to Transactions sheet
-            append_transaction(
-                date=tx_date,
-                description=tx_desc,
-                amount=tx_amount,
-                category=tx_category,
-                source="Bank",
-                account=account_name,
-                tags=",".join(tags),
-                receipt_link=receipt_link,
-                matched=matched,
-                notes=f"From {account_name} statement"
-            )
+            # Collect for batch Sheets save (instead of individual API calls)
+            sheets_batch.append({
+                "date": tx_date,
+                "description": tx_desc,
+                "amount": tx_amount,
+                "category": tx_category,
+                "source": "Bank",
+                "account": account_name,
+                "tags": ",".join(tags),
+                "receipt_link": receipt_link,
+                "matched": matched,
+                "notes": f"From {account_name} statement"
+            })
 
             # Collect for batch Firestore save
             firestore_tags = ["bank", account_name.lower().replace(" ", "_")] + tags
@@ -2005,7 +2015,13 @@ IMPORTANT RULES:
             saved_count += 1
             existing_set.add(dup_key)
 
-        # Batch save all transactions to Firestore (1 API call for embeddings!)
+        # Batch save to Sheets (2 API calls instead of 2N)
+        if sheets_batch:
+            print(f"[Bank Statement] Batch saving {len(sheets_batch)} transactions to Sheets...")
+            success_count, fail_count = append_transactions_batch(sheets_batch)
+            print(f"[Bank Statement] Sheets batch result: {success_count} saved, {fail_count} failed")
+
+        # Batch save to Firestore (1 API call for embeddings)
         if firestore_batch:
             print(f"[Bank Statement] Batch saving {len(firestore_batch)} transactions to Firestore...")
             save_transactions_to_firestore_batch(firestore_batch)

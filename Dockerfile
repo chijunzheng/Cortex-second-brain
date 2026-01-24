@@ -4,9 +4,13 @@
 FROM python:3.11-slim
 
 # Set environment variables
+# GRPC_POLL_STRATEGY=poll prevents SIGSEGV crashes in gRPC library
+# GRPC_ENABLE_FORK_SUPPORT=0 disables fork support (not needed in single-process mode)
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PORT=8080
+    PORT=8080 \
+    GRPC_POLL_STRATEGY=poll \
+    GRPC_ENABLE_FORK_SUPPORT=0
 
 # Set working directory
 WORKDIR /app
