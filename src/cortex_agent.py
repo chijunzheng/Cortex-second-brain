@@ -252,9 +252,10 @@ def generate_embeddings_batch(texts: List[str]) -> List[Optional[List[float]]]:
     try:
         model = _get_embedding_model()
         if model:
-            # Vertex AI batch limit is 250, chunk if needed
+            # Use smaller batch size (50) to reduce memory pressure and avoid SIGSEGV
+            # Vertex AI limit is 250, but smaller batches are safer for memory
             all_embeddings = []
-            batch_size = 250
+            batch_size = 50
 
             for i in range(0, len(texts), batch_size):
                 batch = texts[i:i + batch_size]

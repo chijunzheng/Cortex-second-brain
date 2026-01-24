@@ -1460,23 +1460,24 @@ def update_transaction_tags(
 
 def is_file_processed(file_hash: str) -> bool:
     """
-    Check if a file has already been processed.
+    Check if a file has been SUCCESSFULLY processed.
 
     Args:
         file_hash: SHA256 hash of the file content
 
     Returns:
-        True if file was already processed, False otherwise
+        True if file was successfully processed (status=completed), False otherwise
+        Returns False if status is "processing" (allows retry of crashed jobs)
     """
     global _processed_files_store
 
     print(f"[Sheets] Checking if file hash exists: {file_hash[:16]}...")
 
     if not _USE_REAL_SHEETS:
-        # Check in-memory store
+        # Check in-memory store (simple check for dev)
         return file_hash in _processed_files_store
 
-    # Production: Check in Google Sheets
+    # Production: Check in Google Sheets with status
     try:
         service = _get_sheets_service()
         if not service:
@@ -1486,17 +1487,29 @@ def is_file_processed(file_hash: str) -> bool:
 
         _ensure_spreadsheet_setup()
 
+        # Get columns A (hash) and E (status)
         result = service.spreadsheets().values().get(
             spreadsheetId=_SPREADSHEET_ID,
-            range=f"{PROCESSED_FILES_SHEET}!A:A"
+            range=f"{PROCESSED_FILES_SHEET}!A:E"
         ).execute()
 
         rows = result.get("values", [])
-        existing_hashes = {row[0] for row in rows[1:] if row}  # Skip header
 
-        if file_hash in existing_hashes:
-            print(f"[Sheets] File already processed: {file_hash[:16]}...")
-            return True
+        for row in rows[1:]:  # Skip header
+            if not row:
+                continue
+            row_hash = row[0] if len(row) > 0 else ""
+            row_status = row[4] if len(row) > 4 else "completed"  # Default to completed for old entries
+
+            if row_hash == file_hash:
+                if row_status == "processing":
+                    # Previous attempt crashed - allow retry
+                    print(f"[Sheets] File found with status=processing, allowing retry: {file_hash[:16]}...")
+                    return False
+                else:
+                    # Status is "completed" - already processed
+                    print(f"[Sheets] File already processed (status={row_status}): {file_hash[:16]}...")
+                    return True
 
         return False
 
@@ -1511,22 +1524,25 @@ def is_file_processed(file_hash: str) -> bool:
 def record_processed_file(
     file_hash: str,
     filename: str,
-    account: str = ""
+    account: str = "",
+    status: str = "processing"
 ) -> bool:
     """
-    Record that a file has been processed.
+    Record that a file is being processed (status=processing).
+    Call mark_file_completed() after successful processing.
 
     Args:
         file_hash: SHA256 hash of the file content
         filename: Original filename
         account: Account name (e.g., "Chase", "Cathay")
+        status: Processing status ("processing" or "completed")
 
     Returns:
         True if recorded successfully
     """
     global _processed_files_store
 
-    print(f"[Sheets] Recording processed file: {filename} ({file_hash[:16]}...)")
+    print(f"[Sheets] Recording file (status={status}): {filename} ({file_hash[:16]}...)")
 
     timestamp = datetime.now(timezone(timedelta(hours=-5))).strftime("%Y-%m-%d %H:%M:%S")
 
@@ -1536,7 +1552,7 @@ def record_processed_file(
         print(f"[Sheets] Recorded in memory: {filename}")
         return True
 
-    # Production: Add to Google Sheets
+    # Production: Add to Google Sheets with Status column (E)
     try:
         service = _get_sheets_service()
         if not service:
@@ -1544,21 +1560,80 @@ def record_processed_file(
 
         _ensure_spreadsheet_setup()
 
-        values = [[file_hash, filename, timestamp, account]]
+        # Columns: A=Hash, B=Filename, C=Timestamp, D=Account, E=Status
+        values = [[file_hash, filename, timestamp, account, status]]
 
         service.spreadsheets().values().append(
             spreadsheetId=_SPREADSHEET_ID,
-            range=f"{PROCESSED_FILES_SHEET}!A:D",
+            range=f"{PROCESSED_FILES_SHEET}!A:E",
             valueInputOption="RAW",
             insertDataOption="INSERT_ROWS",
             body={"values": values}
         ).execute()
 
-        print(f"[Sheets] Recorded processed file: {filename}")
+        print(f"[Sheets] Recorded file (status={status}): {filename}")
         return True
 
     except Exception as e:
         print(f"[Sheets] Error recording processed file: {e}")
+        return False
+
+
+def mark_file_completed(file_hash: str) -> bool:
+    """
+    Mark a file as successfully processed (status=completed).
+    Call this after successful processing to prevent future retries.
+
+    Args:
+        file_hash: SHA256 hash of the file content
+
+    Returns:
+        True if updated successfully
+    """
+    print(f"[Sheets] Marking file as completed: {file_hash[:16]}...")
+
+    if not _USE_REAL_SHEETS:
+        # In dev mode, just log
+        print(f"[Sheets] Dev mode: file marked as completed")
+        return True
+
+    # Production: Find and update the row
+    try:
+        service = _get_sheets_service()
+        if not service:
+            return False
+
+        _ensure_spreadsheet_setup()
+
+        # Find the row with this hash
+        result = service.spreadsheets().values().get(
+            spreadsheetId=_SPREADSHEET_ID,
+            range=f"{PROCESSED_FILES_SHEET}!A:E"
+        ).execute()
+
+        rows = result.get("values", [])
+
+        for i, row in enumerate(rows):
+            if row and row[0] == file_hash:
+                # Found the row - update status in column E (index 4)
+                row_num = i + 1  # Sheets is 1-indexed
+                update_range = f"{PROCESSED_FILES_SHEET}!E{row_num}"
+
+                service.spreadsheets().values().update(
+                    spreadsheetId=_SPREADSHEET_ID,
+                    range=update_range,
+                    valueInputOption="RAW",
+                    body={"values": [["completed"]]}
+                ).execute()
+
+                print(f"[Sheets] File marked as completed: {file_hash[:16]}...")
+                return True
+
+        print(f"[Sheets] Warning: File hash not found to mark completed: {file_hash[:16]}...")
+        return False
+
+    except Exception as e:
+        print(f"[Sheets] Error marking file completed: {e}")
         return False
 
 
