@@ -1309,6 +1309,7 @@ def process_credit_card_statement(
     Returns:
         dict with transaction count, total, category breakdown, and any matches
     """
+    import json
     from google import genai
     from google.genai import types
     from .cloud_storage import upload_file
@@ -1517,6 +1518,7 @@ def process_bank_statement(
     Returns:
         dict with transaction count, totals, income vs expenses breakdown
     """
+    import json
     from google import genai
     from google.genai import types
     from .cloud_storage import upload_file
