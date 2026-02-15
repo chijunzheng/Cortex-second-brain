@@ -1,0 +1,625 @@
+=== TDD Progress Report ===
+Project: Cortex (Second Brain)
+Last Updated: 2026-01-21
+
+## Session 1: Initialization (TDD Initializer)
+
+### Completed
+- Created features.json with 62 features (lean approach)
+- Set up init.sh for environment setup
+- Created project structure with src/ and tests/
+- Initialized git repository
+- Scaffolded failing tests for all feature categories
+
+### Features Created
+- Total: 62 features
+- Categories covered:
+  - Capture (text, image, PDF, voice): 4 features
+  - Classification (7 types + tiered confidence): 11 features
+  - Storage (Firestore, Sheets, logging): 3 features
+  - Retrieval (search, browse, inventory, memory lane): 5 features
+  - Edit/Delete (edit, delete, undo, mark done, reclassify): 5 features
+  - Entity Extraction (date, person, amount, recurring): 4 features
+  - Linking (project, idea promotion): 3 features
+  - Error Handling: 5 features
+  - UX (help, conversational, buttons, why): 4 features
+  - Digest (weekly, upcoming, pending): 3 features
+  - Persistence & Sync: 2 features
+  - Security (injection, sanitization, rate limit): 3 features
+  - Performance (capture, search, cold start): 3 features
+  - Inventory (update, low stock): 2 features
+  - Shortcuts (force type, search, tags): 3 features
+  - Multi-turn context: 2 features
+
+### Technology Stack
+- Runtime: Python 3.x on Cloud Run
+- Framework: Flask
+- AI: Vertex AI (Gemini 2.0 Flash + text-embedding-004)
+- Database: Firestore (vectors) + Google Sheets (visual index)
+- Storage: Cloud Storage (files)
+
+### Context for Next Agent
+- Start with feature F001: Text capture via chat
+- Run `./init.sh` to set up environment
+- Tests are in tests/ directory, run with `pytest tests/ -v`
+- All tests currently fail (by design) - implement to make them pass
+
+### 7-Type Taxonomy
+1. Task - Actions to complete
+2. Event - Time-bound dates/schedules
+3. Inventory - Current state of things
+4. Note - Quick captures, quotes
+5. Memory - Personal/family journaling
+6. Project - Ongoing efforts
+7. Idea - Quick ideas, brainstorms
+
+### Tiered Confidence Thresholds
+- 0.85+: Auto-classify, standard confirmation
+- 0.70-0.84: Auto-classify with uncertainty flag
+- 0.50-0.69: Soft suggestion with buttons
+- <0.50: Full clarification request
+
+## File Summary
+- app_spec.md: Original specification
+- features.json: 62 feature definitions with test cases
+- init.sh: Environment setup script
+- requirements.txt: Python dependencies
+- src/main.py: Flask app entry point
+- src/agent.py: Core agent logic (stubs)
+- src/firestore_client.py: Firestore operations (stubs)
+- src/sheets_sync.py: Sheets sync operations (stubs)
+- tests/: Test files with failing tests
+
+## Session 2: Feature F001 Implementation (TDD Feature Agent)
+
+### Completed
+- Feature F001: Text capture via chat - COMPLETE
+  - Implemented by: coder agent
+  - Reviewed by: code-review agent
+  - All 4 test cases passing
+
+### Sub-Agent Handoffs
+- **Coder Agent**: Implemented /chat webhook, in-memory Firestore/Sheets mocks, Google Chat card responses
+- **Code-Review Agent**: Found 11 issues (1 critical, 3 high, 5 medium, 2 low)
+  - C001: Input length validation (FIXED)
+  - H001: HTML escaping in cards (FIXED)
+  - H002: Thread-unsafe global state (DOCUMENTED)
+  - H003: Test isolation (FIXED with autouse fixture)
+
+### Key Implementation Decisions
+1. **In-memory mocking pattern**: Used module-level dicts/lists to mock Firestore and Sheets, allowing tests to run without GCP credentials
+2. **Default classification**: F001 uses Task type with 0.85 confidence (will be replaced by AI in F002-F008)
+3. **Memory ID format**: `cortex_` prefix with 8-char hex UUID
+4. **Google Chat cards**: Proper card API format with header, sections, action buttons
+
+### Files Modified
+- src/main.py: /chat endpoint, input validation
+- src/agent.py: generate_response() with HTML escaping
+- src/firestore_client.py: save_memory(), get_memory() (mocked)
+- src/sheets_sync.py: append_to_master_index() (mocked)
+- tests/conftest.py: Added cleanup_stores() autouse fixture
+
+### Git Commit
+- 2eb23e9: feat(capture): implement F001 text capture via chat webhook
+
+### Status
+- Completed: 1/62 features (F001)
+- Tests passing: 4/4 in TestTextCapture
+
+### Context for Next Agent
+- F001 is now complete and tested
+- In-memory stores allow tests without GCP credentials
+- Test isolation is handled automatically via conftest.py
+- Default classification is Task/0.85 - next features F002-F008 will add AI classification
+- Patterns established: dataclasses for Memory, enums for types/status, Google Chat card format
+
+## Session 3: Features F002-F012 Classification (TDD Feature Agent)
+
+### Completed
+- Features F002-F012: AI Classification + Tiered Confidence - COMPLETE
+  - 7 memory types: Task, Event, Inventory, Note, Memory, Project, Idea
+  - 4 confidence tiers: 0.85+, 0.70-0.84, 0.50-0.69, <0.50
+  - All 21 classification tests passing
+
+### Implementation Approach
+- **Rule-based classifier** for TDD (no Vertex AI required)
+- Keyword and regex pattern matching
+- Priority ordering: imperative verbs > idea patterns > event keywords > etc.
+- Uncertainty modifiers reduce confidence by 15%
+- Short inputs capped at lower confidence levels
+
+### Key Design Decisions
+1. **Imperative verbs take priority**: "Call dentist tomorrow" → Task (not Event)
+2. **Event keywords before time patterns**: "Meeting" high confidence vs "tomorrow" lower
+3. **Single words get low confidence**: "Blueberries" → 0.55 (soft suggestion)
+4. **Meaningless inputs get very low**: "X" → 0.35 (ask clarification)
+
+### Files Modified
+- src/agent.py: Added classify() and _rule_based_classify() with ~350 lines
+- src/main.py: Integrated classify() into chat webhook
+
+### Git Commit
+- 588e9c5: feat(classification): implement F002-F012 rule-based classifier
+
+### Status
+- Completed: 12/62 features (F001-F012)
+- Tests passing: 25/31 (6 failing are unimplemented F033-F035)
+
+## Session 4: Features F016-F025 (TDD Feature Agent)
+
+### Completed
+- F016-F020: Retrieval features (search, browse by type, inventory, memory lane, project status)
+- F021-F023, F025: Edit/Delete operations (edit, delete, mark done, change type)
+
+### Implementation Highlights
+- **Text-based search**: Keyword overlap scoring with phrase match bonuses
+- **Entity matching**: Bonus points for matching extracted entities
+- **Type filtering**: list_by_type() for browsing by memory category
+- **Edit operations**: Using dataclasses.replace() for immutable updates
+- **Automatic timestamps**: updated_at set on all modifications
+
+### Git Commits
+- cd447bd: feat(edit): implement F021-F023, F025 edit/delete operations
+- cffeb2a: feat(search): implement F016-F020 retrieval features
+
+### Status
+- Completed: 21/62 features
+- Tests passing: 59/80 (21 failing are unimplemented features)
+
+### Remaining Features by Category
+**Not Yet Implemented:**
+- F024: Undo (complex - needs soft delete with 30s window)
+- F026-F029: Entity extraction (date, person, amount, recurring)
+- F030-F032: Linking (task to project, idea promotion)
+- F033-F035: Media capture (image, PDF, voice)
+- F036-F040: Error handling
+- F041-F044: UX features (help, conversational, buttons, why)
+- F045-F047: Digest features
+- F048-F049: Persistence verification (needs real databases)
+- F050-F052: Security
+- F053-F055: Performance
+- F056-F057: Inventory management
+- F058-F060: Shortcuts
+- F061-F062: Multi-turn context
+
+## Session 5: Features F015, F026-F028, F036 (TDD Feature Agent)
+
+### Completed
+- F015: System logging (latency tracking, action logging)
+- F026-F028: Entity extraction (dates, people, amounts)
+- F036: Empty input handling (already working from F001)
+
+### Implementation Highlights
+- **Entity extraction**: Regex-based extraction with intelligent filtering
+- **Date parsing**: Relative dates, absolute dates, times, numeric formats
+- **Person detection**: Heuristics for names after trigger words
+- **Amount parsing**: Currency, percentages, fractions
+- **Latency tracking**: Measures and logs processing time per request
+
+### Git Commits
+- 122e5e3: feat(entities): implement F026-F028 entity extraction
+- 6dc2915: feat(logging): implement F015 system logging
+
+### Status
+- **Completed: 26/62 features**
+- **Tests passing: 99/120**
+- **Test coverage**: 82.5%
+
+### Features Completed (All)
+| Feature | Name | Category |
+|---------|------|----------|
+| F001 | Text capture via chat | capture |
+| F002-F008 | Classification (7 types) | classification |
+| F009-F012 | Tiered confidence | classification |
+| F015 | System logging | storage |
+| F016-F020 | Retrieval features | retrieval |
+| F021-F023, F025 | Edit/Delete/Mark done/Change type | edit |
+| F026-F028 | Entity extraction | extraction |
+| F036 | Empty input handling | error |
+
+### Remaining Features (Complex/Deferred)
+- **F024**: Undo (needs soft delete with 30s TTL)
+- **F029**: Recurring detection
+- **F030-F032**: Linking (task-project, idea promotion)
+- **F033-F035**: Media capture (image, PDF, voice)
+- **F037-F040**: Error handling (failure simulation needed)
+- **F041-F044**: UX features
+- **F045-F047**: Digest features
+- **F048-F049**: Persistence verification (needs real DB)
+- **F050-F055**: Security & Performance
+- **F056-F062**: Inventory, Shortcuts, Multi-turn
+
+## Session 6: Features F029, F030-F032, F041-F047, F050-F051, F056-F060 (TDD Feature Agent)
+
+### Completed
+- F029: Recurring detection (daily, weekly, biweekly, monthly, quarterly, yearly)
+- F030-F032: Linking features (task-project links, idea promotion)
+- F041-F044: UX features (help command, conversational responses, buttons, why explanation)
+- F045-F047: Digest features (weekly digest, upcoming events, pending tasks)
+- F050-F051: Security features (prompt injection detection, input sanitization)
+- F056-F057: Inventory management (low stock alerts, inventory update detection)
+- F058-F060: Shortcuts (!task, !find, #hashtags)
+- F061-F062: Multi-turn context (reference resolution, follow-up questions)
+
+### Implementation Highlights
+- **Recurring detection**: Pattern matching for rent, bills, subscriptions, etc.
+- **Linking**: In-place type promotion preserving memory IDs
+- **UX**: Help card with all 7 types and commands, Why explanation with reasoning
+- **Digests**: Type counts, highlights, date sorting, status filtering
+- **Security**: 8 injection patterns, null byte removal, control char sanitization
+- **Inventory**: Low stock patterns, add/remove action detection
+
+### Git Commits (this session)
+- feat(security): implement F050-F051 prompt injection detection and input sanitization
+- feat(linking): implement F030-F032 memory linking and promotion
+- feat(extraction): implement F029 recurring pattern detection
+- feat(ux): implement F041-F044 user experience features
+- feat(digest): implement F045-F047 digest and summary features
+- feat(inventory): implement F056-F057 inventory management
+- feat(multi-turn): implement F061-F062 conversation context
+
+### Status
+- **Completed: 48/62 features**
+- **Tests passing: 310**
+- **Remaining failing: 19 (unimplemented features)**
+
+### Features Completed (All)
+| Feature | Name | Category |
+|---------|------|----------|
+| F001 | Text capture via chat | capture |
+| F002-F008 | Classification (7 types) | classification |
+| F009-F012 | Tiered confidence | classification |
+| F015 | System logging | storage |
+| F016-F020 | Retrieval features | retrieval |
+| F021-F023, F025 | Edit/Delete/Mark done/Change type | edit |
+| F026-F028 | Entity extraction | extraction |
+| F029 | Recurring detection | extraction |
+| F030-F032 | Linking (task-project, idea promotion) | linking |
+| F036 | Empty input handling | error |
+| F041-F044 | UX features (help, buttons, why) | ux |
+| F045-F047 | Digest features | digest |
+| F050-F051 | Security (injection, sanitization) | security |
+| F056-F057 | Inventory management | inventory |
+| F058-F060 | Shortcuts | shortcuts |
+| F061-F062 | Multi-turn context | multi-turn |
+| F024 | Undo with soft delete | edit |
+| F052 | Rate limiting | security |
+
+### Remaining Features (6 features)
+- **F033-F035**: Media capture (image, PDF, voice) - needs Cloud Storage + Vision/Speech APIs
+
+## Session 7: Features F037-F040, F048-F055 (TDD Feature Agent)
+
+### Completed
+- F037-F040: Error handling with failure simulation
+  - Firestore failure simulation with retry queue
+  - Sheets sync failure handling (Firestore still succeeds independently)
+  - File validation for type and size limits
+  - Tests for blocked file types (.exe, .bat, etc.) and size limits (10MB)
+- F048-F049: Persistence verification
+  - count_memories(), get_all_memory_ids() functions
+  - count_sheets_rows(), get_all_sheet_ids() functions
+  - Cross-system ID verification tests
+- F053-F055: Performance testing
+  - Capture latency under 3 seconds
+  - Search latency under 8 seconds
+  - Cold start under 10 seconds
+
+### Implementation Highlights
+- **Error Simulation**: Added simulate_firestore_failure() and simulate_sheets_failure()
+- **Retry Queues**: Failed operations queued for later retry
+- **File Validation**: Blocks dangerous types (.exe, .bat, .sh, etc.), enforces 10MB limit
+- **Performance Benchmarks**: Classification batch testing, concurrent saves
+
+### Git Commit
+- f58d1e2: feat(core): implement persistence, performance, and error handling
+
+### Status
+- **Completed: 56/62 features (90%)**
+- **Tests passing: 337/343 (98%)**
+
+### Features Completed (All)
+| Feature | Name | Category |
+|---------|------|----------|
+| F001 | Text capture via chat | capture |
+| F002-F008 | Classification (7 types) | classification |
+| F009-F012 | Tiered confidence | classification |
+| F015 | System logging | storage |
+| F016-F020 | Retrieval features | retrieval |
+| F021-F023, F025 | Edit/Delete/Mark done/Change type | edit |
+| F024 | Undo with soft delete | edit |
+| F026-F028 | Entity extraction | extraction |
+| F029 | Recurring detection | extraction |
+| F030-F032 | Linking (task-project, idea promotion) | linking |
+| F036-F040 | Error handling | error |
+| F041-F044 | UX features (help, buttons, why) | ux |
+| F045-F047 | Digest features | digest |
+| F048-F049 | Persistence verification | persistence |
+| F050-F052 | Security (injection, sanitization, rate limit) | security |
+| F053-F055 | Performance testing | performance |
+| F056-F057 | Inventory management | inventory |
+| F058-F060 | Shortcuts | shortcuts |
+| F061-F062 | Multi-turn context | multi-turn |
+
+## Session 8: ADK AI Orchestrator + Receipt Scanning (2026-01-22)
+
+### Major Refactor: Rule-Based → AI-Powered
+
+Completely replaced rule-based classification with Google's Agent Development Kit (ADK) powered by Gemini 2.5 Flash as the AI orchestrator.
+
+### Completed Features
+
+#### 1. ADK Agent Integration
+- Created `src/cortex_agent.py` with full ADK integration
+- Agent with 12 function tools: save_task, save_event, save_note, save_memory, save_idea, save_project, save_inventory, search_memories, list_tasks, list_events, mark_task_done, delete_memory_item
+- Conversation memory via InMemorySessionService (per-user sessions)
+- Updated instruction to always search database first for questions
+
+#### 2. Firestore Vector Search Fix
+- **Critical Bug Found**: Embeddings stored as `List[float]` instead of Firestore's `Vector` type
+- `find_nearest()` silently returned empty results
+- Fixed `_memory_to_firestore_dict()` to wrap embeddings in `Vector()` class
+- Created `/migrate` endpoint to convert existing documents
+- Successfully migrated 3 documents to proper Vector type
+
+#### 3. Architecture Implementation
+- **Firestore**: Vector embeddings only (768-dim from text-embedding-004)
+- **Google Sheets**: Plain text master index with columns: ID, Date, Type, Text, Status, Entities
+- 1:1 mapping between stores for each memory
+
+#### 4. System Logging
+- Added `_System_Logs` sheet tab for audit trail
+- Every transaction logged with: Timestamp, Input, Action, Confidence, Latency
+- All timestamps now in EST (UTC-5) format
+
+#### 5. Receipt Scanning Feature (NEW)
+- **Gemini Vision Integration**: Uses multimodal Gemini 2.0 Flash to parse receipt images
+- **Telegram Photo Handling**: Downloads photos via Telegram API, converts to base64
+- **New "Receipts" Sheet Tab**: Columns: Date, Store, Total, Category
+- **Auto-Categorization**: AI detects category (Food & Dining, Groceries, Transportation, Shopping, Entertainment, Bills & Utilities, Healthcare, Travel, Other)
+- **User Flow**: Send photo → "Processing your receipt..." → Confirmation with extracted data
+
+#### 6. Bug Fixes
+- Fixed Telegram 404 error (TELEGRAM_BOT_TOKEN not in env vars)
+- Fixed PROJECT_ID missing causing Firestore RESOURCE_PROJECT_INVALID error
+- Added detailed event logging for agent debugging
+- Fixed empty response issue with enhanced error handling
+
+### Files Modified/Created
+| File | Changes |
+|------|---------|
+| src/cortex_agent.py | NEW - 980+ lines, full ADK agent with tools |
+| src/main.py | Simplified to use ADK agent, added photo handling |
+| src/sheets_sync.py | Added Receipts sheet, append_receipt(), EST timestamps |
+| src/telegram_bot.py | Added download_photo(), get_file_path(), download_file() |
+| requirements.txt | Added google-adk>=1.0.0 |
+| Dockerfile | Unchanged (Python 3.11 slim) |
+
+### Git Commits
+- 01a5cbe: feat(agent): replace rule-based with ADK AI orchestrator
+- Pushed to: git@github.com:chijunzheng/Cortex-second-brain.git
+
+### Deployment
+- Cloud Run: https://cortex-58896183488.us-central1.run.app
+- Region: us-central1
+- Project: adk-coding-agent
+- Revision: cortex-00019-qs2
+
+### Environment Variables
+```
+ENVIRONMENT=production
+PROJECT_ID=adk-coding-agent
+CORTEX_SPREADSHEET_ID=15kcJ64Zjp2Ab0czYmRc-lhYyLlQmKmjra9-tW82xRrw
+GOOGLE_API_KEY=***
+TELEGRAM_BOT_TOKEN=***
+```
+
+### Status
+- **Features Completed**: 56/62 core features + Receipt Scanning (bonus)
+- **Tests**: 337 passing (from TDD sessions)
+- **Live on Cloud Run**: Yes
+- **Telegram Bot**: Working
+- **Vector Search**: Working (after migration)
+- **Sheets Sync**: Working (Master_Index, _System_Logs, Receipts)
+
+### Remaining Work
+- F033-F035: Media capture (image storage to Cloud Storage, PDF parsing, voice transcription)
+- Performance optimization for cold starts
+- Persistent conversation memory (currently in-memory, resets on container restart)
+
+## Session 8b: AI Enhancement Pipeline Merge (2026-01-22)
+
+### Merged Branch
+- Branch: `claude/brainstorm-daily-improvements-DalLy`
+- Commit: c715fd2 → f085b7d (merged into main)
+
+### New Files Added
+| File | Description |
+|------|-------------|
+| src/ai_enhancer.py | 636 lines - AI enhancement pipeline using Gemini 2.0 Flash |
+| src/models.py | 435 lines - EnhancedMemory and Entities dataclasses |
+| COST_ESTIMATE.md | 207 lines - Monthly pricing breakdown ($0.01-$0.50/month) |
+
+### Key Features from Merge
+
+#### 1. Enhanced Data Model
+- **EnhancedMemory dataclass**: Extends Memory with domain, summary, priority, sentiment, tags, expires
+- **Entities model**: Structured extraction for dates, people, amounts, locations, products
+
+#### 2. Life Domains (10 categories)
+- Home, Finance, Health, Work, Relationships
+- Learning, Travel, Family, Creative, General
+
+#### 3. AI Enhancement Pipeline
+- Normalizes dates (e.g., "tomorrow" → actual date)
+- Extracts entities (people, amounts, locations, products)
+- Infers priority (1-5) and sentiment (positive/negative/neutral)
+- Generates summaries
+- Finds related memories
+
+#### 4. Expanded Google Sheets
+- Now 11 columns: ID, Date, Type, Text, Status, Entities, Domain, Summary, Priority, Tags, Expires
+
+#### 5. Cost Estimate
+- Estimated monthly cost: $0.01 - $0.50
+- Breakdown includes Firestore reads/writes, Vertex AI embeddings, Gemini API calls
+
+### Git History
+```
+fc31fb7 feat(receipts): add receipt scanning with Gemini vision
+fbbb23e docs: update progress.txt with Session 8 accomplishments
+01a5cbe feat(agent): replace rule-based with ADK AI orchestrator
+c715fd2 feat(core): add AI enhancement pipeline (merged)
+f085b7d Merge branch 'claude/brainstorm-daily-improvements-DalLy'
+```
+
+### Current Codebase Summary
+| File | Lines | Purpose |
+|------|-------|---------|
+| src/cortex_agent.py | ~1100 | ADK agent with 12+ tools |
+| src/ai_enhancer.py | 636 | Gemini-powered input enhancement |
+| src/models.py | 435 | Data models (Memory, EnhancedMemory, Entities) |
+| src/sheets_sync.py | ~650 | Google Sheets sync (3 tabs) |
+| src/main.py | ~200 | Flask app with webhooks |
+| src/telegram_bot.py | ~180 | Telegram API integration |
+
+### Status After Merge
+- **Total Features**: 56/62 core + Receipt Scanning + AI Enhancement
+- **Sheet Tabs**: Master_Index, _System_Logs, Receipts
+- **AI Models Used**:
+  - Gemini 2.5 Flash (agent orchestration)
+  - Gemini 2.0 Flash (vision/enhancement)
+  - text-embedding-004 (vector embeddings)
+
+## Next Steps
+1. Deploy merged code to Cloud Run
+2. Test receipt scanning with real receipts
+3. Test AI enhancement pipeline
+4. Implement PDF and voice capture (F033-F035)
+5. Add persistent session storage
+
+## Session 9: Unified Financial Tracker + Bug Fixes (2026-01-24)
+
+### Major Feature: Unified Financial Tracker
+
+Designed and partially implemented a comprehensive financial tracking system to transform Cortex from simple receipt capture to a full personal finance system.
+
+#### Plan Created
+- Plan file: `.claude/plans/twinkling-brewing-prism.md`
+- New `Transactions` sheet schema with 10 columns
+- Credit card and bank statement processing via Gemini Vision
+- Budget tracking with alerts
+- Recurring transaction detection
+- Tax categorization and reporting
+- Enhanced spending analytics
+
+### Critical Bug Fixes
+
+#### Issue 1: Repeated File Processing
+**Problem**: Same PDF uploaded to Telegram was processed 3-5 times
+**Root Cause**: Telegram webhook retries when processing takes >60s; file hash recorded AFTER processing instead of BEFORE
+**Fix**: Record hash IMMEDIATELY after duplicate check passes, before processing starts
+**File**: `src/main.py`
+
+#### Issue 2: Only 1 Transaction Saved (of 37)
+**Problem**: Bank statement with 37 transactions only saved 1 to Firestore
+**Root Cause**: Each `save_transaction_to_firestore()` called Vertex AI embedding individually (~1s each), causing timeout
+**Fix**: Implemented batch processing:
+- `generate_embeddings_batch()` - Single API call for up to 250 embeddings
+- `save_transactions_to_firestore_batch()` - Batch Firestore writes
+**File**: `src/cortex_agent.py`
+
+#### Issue 3: Memory Limit Exceeded (512 MiB)
+**Problem**: Cloud Run exceeded 512MB memory limit during statement processing
+**Root Cause**: PDF in memory + batch embeddings + Gemini response
+**Fix**: Increased Cloud Run memory to 1GB, timeout to 120s
+**File**: `deploy.sh`
+
+#### Issue 4: Sheets API Rate Limiting (429 Errors)
+**Problem**: `find_matching_receipt()` called once per transaction (37 calls) hit rate limits
+**Root Cause**: Each call fetched receipts from Sheets API; 60 reads/minute limit exceeded
+**Fix**: Pre-fetch all receipts ONCE before loop, match in-memory:
+- Added `cached_receipts` parameter to `find_matching_receipt()`
+- CC statement processor pre-fetches receipts for statement period
+- Bank statement processor pre-fetches receipts for statement period
+- Reduced ~40 API calls to ~3 per statement
+**File**: `src/cortex_agent.py`
+
+#### Issue 5: Fail-Safe Duplicate Detection
+**Problem**: `is_file_processed()` returned `False` on 429 errors, allowing reprocessing
+**Root Cause**: Error handling returned False, treating rate limit as "not processed"
+**Fix**: Changed to return `True` on ANY error (fail-safe to prevent duplicates)
+**File**: `src/sheets_sync.py`
+
+### Implementation Details
+
+#### Batch Embedding Function
+```python
+def generate_embeddings_batch(texts: List[str]) -> List[Optional[List[float]]]:
+    """Generate embeddings for multiple texts in a SINGLE API call."""
+    # Batches up to 250 texts per API call
+    # Returns list of embedding vectors
+```
+
+#### Cached Receipt Matching
+```python
+def find_matching_receipt(date, amount, description, cached_receipts=None):
+    """
+    Optional cached_receipts parameter avoids N API calls in loops.
+    Filters cached receipts by date range (±3 days) in-memory.
+    """
+```
+
+#### Pre-Fetch Pattern
+```python
+# Before loop: fetch ALL receipts for statement period ONCE
+cached_receipts = get_transactions(
+    start_date=receipt_start,
+    end_date=receipt_end,
+    source="Receipt"
+)
+print(f"Pre-fetched {len(cached_receipts)} receipts for matching")
+
+# Inside loop: use cached receipts
+matching_receipt = find_matching_receipt(tx_date, tx_amount, tx_desc, cached_receipts)
+```
+
+### Files Modified
+
+| File | Changes |
+|------|---------|
+| `src/cortex_agent.py` | +batch embedding, +batch Firestore saves, +cached receipt matching |
+| `src/main.py` | +early hash recording for duplicate prevention |
+| `src/sheets_sync.py` | +fail-safe is_file_processed() |
+| `deploy.sh` | memory 512Mi→1Gi, timeout 60s→120s |
+
+### API Call Reduction
+
+| Operation | Before | After | Reduction |
+|-----------|--------|-------|-----------|
+| Receipt matching | 37 calls/statement | 3 calls/statement | 92% |
+| Embeddings | 37 calls/statement | 1 call/statement | 97% |
+| Total per 37-tx statement | ~75 API calls | ~5 API calls | 93% |
+
+### Git Commits
+- `e6d9f42`: fix: resolve statement processing memory and rate limit issues
+
+### Deployment
+- Service: https://cortex-gfl3xki7kq-uc.a.run.app
+- Memory: 1 GiB (was 512 MiB)
+- Timeout: 120s (was 60s)
+- Revision: cortex-00026-5tc
+
+### Status
+- **Bugs Fixed**: 5/5
+- **Memory**: Increased to 1GB
+- **API Calls**: Reduced by 93%
+- **Deployment**: Successful
+
+### Pending Financial Tracker Features
+- Credit card statement processing (Gemini extraction)
+- Bank statement processing
+- Budget tracking and alerts
+- Recurring transaction detection
+- Tax categorization
+- Enhanced spending analytics
