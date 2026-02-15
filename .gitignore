@@ -37,3 +37,9 @@ Thumbs.db
 # Project specific
 .tdd/test_results/
 .tdd/agent_logs/
+
+# Temporary planning/execution artifacts
+@plans/
+plans/
+.codex/
+.gemini-clipboard/
