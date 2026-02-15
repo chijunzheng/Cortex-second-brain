@@ -1,0 +1,1 @@
+"""Finance digest generation modules."""

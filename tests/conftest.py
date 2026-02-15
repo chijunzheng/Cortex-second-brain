@@ -31,6 +31,14 @@ def cleanup_stores():
         simulate_sheets_failure,
     )
     from src.agent import clear_conversation_context, clear_rate_limiter
+    from src.app.handlers.telegram_dedupe import clear_update_claims_store
+    from src.cortex_agent import _memory_store
+    from src.services.cortex.digest_action_service import clear_digest_action_store
+    from src.services.cortex.digest_service import clear_checkin_history
+    from src.infrastructure.integrations.drive_auth import clear_drive_auth_stores
+    from src.services.cortex.drive_kb_service import clear_drive_kb_stores
+    from src.infrastructure.integrations.drive_docs import clear_drive_docs_store
+    from src.services.cortex.task_tracker_service import clear_task_tracker_store
 
     clear_memory_store()
     clear_deleted_store()
@@ -40,6 +48,14 @@ def cleanup_stores():
     clear_sheets_retry_queue()
     clear_conversation_context()
     clear_rate_limiter()
+    clear_update_claims_store()
+    _memory_store.clear()
+    clear_digest_action_store()
+    clear_checkin_history()
+    clear_drive_auth_stores()
+    clear_drive_kb_stores()
+    clear_drive_docs_store()
+    clear_task_tracker_store()
     simulate_firestore_failure(False)
     simulate_sheets_failure(False)
     yield
@@ -51,6 +67,14 @@ def cleanup_stores():
     clear_sheets_retry_queue()
     clear_conversation_context()
     clear_rate_limiter()
+    clear_update_claims_store()
+    _memory_store.clear()
+    clear_digest_action_store()
+    clear_checkin_history()
+    clear_drive_auth_stores()
+    clear_drive_kb_stores()
+    clear_drive_docs_store()
+    clear_task_tracker_store()
     simulate_firestore_failure(False)
     simulate_sheets_failure(False)
 
